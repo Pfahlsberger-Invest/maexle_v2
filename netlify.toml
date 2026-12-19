@@ -12,8 +12,37 @@
   to = "/scoreboard/index.html"
   status = 200
 
-# Fallback: alles andere -> Gesetzbuch (must come AFTER any function path configuration in code)
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200
+# Kein Catch-all mehr: unbekannte Adressen liefern echtes 404 (public/404.html)
+# statt einer Kopie der Startseite – vermeidet „Soft 404“ und doppelte Inhalte.
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+[[headers]]
+  for = "/"
+  [headers.values]
+    Link = '</llms.txt>; rel="alternate"; type="text/plain"'
+
+# Interne App und API nicht in Suchergebnissen
+[[headers]]
+  for = "/scoreboard/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/api/*"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+
+[[headers]]
+  for = "/*.txt"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

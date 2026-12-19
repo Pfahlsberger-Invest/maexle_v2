@@ -64,6 +64,7 @@ export const PARAGRAPHEN = [
   {
     nr: 1,
     titel: 'Vorbereitung',
+    kurz: 'Einigung auf das Regelwerk, Leben (Streichhölzer), gleich gefüllte Gläser, Strafmaß, Würfel, Becher und Becherunterlage.',
     absaetze: [
       {
         nr: 1,
@@ -103,6 +104,7 @@ export const PARAGRAPHEN = [
   {
     nr: 2,
     titel: 'Werte und Wahrscheinlichkeiten',
+    kurz: 'Wertung der Würfe: höherer Würfel als Zehnerstelle, Pasche über normalen Zahlen, Mäxle (21) als höchster Wurf.',
     absaetze: [
       {
         nr: 1,
@@ -118,6 +120,7 @@ export const PARAGRAPHEN = [
   {
     nr: 3,
     titel: 'Spieldurchführung',
+    kurz: 'Spielablauf: Reihenfolge, Ansagen und Lügen, Aufdecken, Verlust von Leben, Fair Play, Richtungswechsel durch den Verlierer.',
     absaetze: [
       {
         nr: 1,
@@ -192,6 +195,7 @@ export const PARAGRAPHEN = [
   {
     nr: 4,
     titel: 'Gesetzesänderungen und Gremien',
+    kurz: 'Gesetzesänderungen mit Dreiviertelmehrheit, Zusammensetzung des Mäxle-Gremiums und Berufung des temporären Mitglieds.',
     absaetze: [
       { nr: 1, text: 'Eine Gesetzesänderung kann nur durch eine Dreiviertelmehrheit des Mäxle-Gremiums verabschiedet werden.' },
       { nr: 2, text: 'Das Mäxle-Gremium setzt sich aus den aktiven Eskalationsgruppenmitgliedern und einem wechselnden temporären Mitglied zusammen.' },
@@ -203,6 +207,7 @@ export const PARAGRAPHEN = [
   {
     nr: 5,
     titel: 'Menschliche Bedürfnisse und Körperausscheidungen',
+    kurz: 'Regeln für Toilettengänge während des Spiels und für das Ausscheiden durch Erbrechen.',
     absaetze: [
       {
         nr: 1,
@@ -225,6 +230,7 @@ export const PARAGRAPHEN = [
   {
     nr: 6,
     titel: 'Spielhandlungen in einer "Zweierrunde"',
+    kurz: 'Sonderregel für Zweierrunden: fünf statt drei Leben.',
     absaetze: [
       {
         nr: 1,
@@ -241,11 +247,11 @@ export const FUSSZEILE = {
 
 // Abbildungsverzeichnis (Titel sind redaktionelle Bildunterschriften)
 export const ABBILDUNGEN = [
-  { nr: 1, titel: 'Mäxle-Wahrscheinlichkeiten', bezug: 'zu § 2 Abs. 2' },
-  { nr: 2, titel: 'Zielkonflikt', bezug: 'vgl. § 3 Abs. 2' },
-  { nr: 3, titel: 'Risikobereitschaft im Spielverlauf', bezug: 'vgl. § 3 Abs. 2' },
-  { nr: 4, titel: 'Ehre, Macht und Ansehen', bezug: 'vgl. § 3 Abs. 5 und 7' },
-  { nr: 5, titel: 'Mäxle-Gremium und Eskalationsumfeld', bezug: 'zu § 4' },
+  { nr: 1, titel: 'Mäxle-Wahrscheinlichkeiten', bezug: 'zu § 2 Abs. 2', beschreibung: 'Wahrscheinlichkeit, einen angesagten Wurf zu überbieten – mit und ohne zweite Chance.' },
+  { nr: 2, titel: 'Zielkonflikt', bezug: 'vgl. § 3 Abs. 2', beschreibung: 'Das doppelte Spielziel aus § 3 Abs. 2: die Mitspieler betrunken machen, ohne selbst nüchtern zu bleiben.' },
+  { nr: 3, titel: 'Risikobereitschaft im Spielverlauf', bezug: 'vgl. § 3 Abs. 2', beschreibung: 'Wie die Risikobereitschaft mit sinkendem Alkoholpegel steigen sollte: Eskalation, neutrale Voddi-Linie und Pussy-Strategie.' },
+  { nr: 4, titel: 'Ehre, Macht und Ansehen', bezug: 'vgl. § 3 Abs. 5 und 7', beschreibung: 'Ehre, Machtdemonstration und Schande abhängig von der Ansage und der verbleibenden Zeit bis Spielende.' },
+  { nr: 5, titel: 'Mäxle-Gremium und Eskalationsumfeld', bezug: 'zu § 4', beschreibung: 'Aufbau des Mäxle-Gremiums aus Eskalationsgruppe und temporärem Mitglied sowie dessen Berufung aus dem Eskalationsumfeld.' },
 ];
 
 export function findeAbsatz(p, a) {

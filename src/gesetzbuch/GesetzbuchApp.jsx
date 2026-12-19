@@ -74,6 +74,7 @@ function Titelblatt() {
           <h1 className="titel">
             Mäxle-Eskalations-<wbr />
             Gesetzbuch
+            {' '}
             <span className="titel-abk">(MEG)</span>
           </h1>
           <div className="titel-meta">
@@ -143,8 +144,8 @@ function Praeambel() {
   const [offen, setOffen] = useState(false);
   return (
     <section id="praeambel" className="praeambel" data-spy="praeambel">
-      <div className="section-kicker">Präambel</div>
-      <h2 className="section-title">{PRAEAMBEL.titel}</h2>
+      <div className="section-kicker">{PRAEAMBEL.titel}</div>
+      <h2 className="section-title">Präambel</h2>
       <p className="praeambel-lead">{PRAEAMBEL.einleitung}</p>
       <button
         type="button"
@@ -216,12 +217,14 @@ function Punkt({ pnr, anr, punkt }) {
 
 function Paragraph({ p }) {
   return (
-    <section id={`p${p.nr}`} className="paragraph" data-spy={`p${p.nr}`}>
+    <section id={`p${p.nr}`} className="paragraph" data-spy={`p${p.nr}`} aria-labelledby={`p${p.nr}-titel`}>
       <header className="paragraph-head">
-        <a href={`#p${p.nr}`} className="paragraph-nr">
-          § {p.nr}
-        </a>
-        <h3 className="paragraph-titel">{p.titel}</h3>
+        <h3 className="paragraph-h" id={`p${p.nr}-titel`}>
+          <a href={`#p${p.nr}`} className="paragraph-nr">
+            § {p.nr}
+          </a>{' '}
+          <span className="paragraph-titel">{p.titel}</span>
+        </h3>
         <KopierLink id={`p${p.nr}`} label={`§ ${p.nr}`} />
       </header>
       <div className="absaetze">
@@ -256,8 +259,9 @@ function Abbildung({ nr }) {
     <figure id={`abb-${nr}`} className="abbildung" data-spy={`abb-${nr}`}>
       <figcaption className="abbildung-head">
         <span className="abbildung-nr">Abbildung {nr}</span>
-        <span className="abbildung-titel">{meta.titel}</span>
+        <h4 className="abbildung-titel">{meta.titel}</h4>
         <span className="abbildung-bezug">{meta.bezug}</span>
+        <p className="abbildung-beschreibung">{meta.beschreibung}</p>
       </figcaption>
       <div className="abbildung-body">
         <Komponente />
