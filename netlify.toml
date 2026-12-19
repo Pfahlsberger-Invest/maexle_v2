@@ -6,7 +6,13 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
-# SPA fallback (must come AFTER any function path configuration in code)
+# Score-Board App (eigene Einstiegsseite unter /scoreboard/)
+[[redirects]]
+  from = "/scoreboard/*"
+  to = "/scoreboard/index.html"
+  status = 200
+
+# Fallback: alles andere -> Gesetzbuch (must come AFTER any function path configuration in code)
 [[redirects]]
   from = "/*"
   to = "/index.html"

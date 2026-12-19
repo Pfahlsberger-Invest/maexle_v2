@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: ['./index.html', './src/**/*.{js,jsx}'],
+  content: ['./scoreboard/index.html', './src/*.{js,jsx}'], // nur Score-Board; das Gesetzbuch hat eigenes CSS
   theme: { extend: {} },
   plugins: [],
 };
