@@ -2740,3 +2740,308 @@ h4 {
     display: none !important;
   }
 }
+
+/* ------------------------------------------------------------ Ruhmeshalle */
+/* Anhänger rechts unter dem Menüband: letzter Sessionsieger + Rekorde aus dem Score-Board */
+.ruhm-anker {
+  position: relative;
+  z-index: 40;
+  max-width: 1280px;
+  height: 0;
+  margin: 0 auto;
+  padding: 0 28px;
+}
+.ruhm {
+  --ruhm-akzent: #e2c27a;
+  --ruhm-medaille: linear-gradient(145deg, #fbe7ae 0%, #d6a84c 45%, #a77b2c 100%);
+  position: absolute;
+  top: 0;
+  right: 28px;
+  width: min(390px, calc(100vw - 56px));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 12px 12px;
+  color: #fff;
+  font-family: var(--font-sans);
+  background:
+    radial-gradient(160px 80px at 0% 0%, rgba(226, 194, 122, 0.16), transparent 70%),
+    linear-gradient(180deg, #081429 0%, #0d1f3c 100%);
+  border: 1px solid rgba(180, 139, 60, 0.7);
+  border-top: 0;
+  border-radius: 0 0 16px 16px;
+  box-shadow:
+    0 18px 34px -16px rgba(0, 0, 0, 0.7),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+  animation: ruhm-herab 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.ruhm-silber {
+  --ruhm-akzent: #d7dde8;
+  --ruhm-medaille: linear-gradient(145deg, #ffffff 0%, #c3cbd8 45%, #8b95a7 100%);
+}
+.ruhm-bronze {
+  --ruhm-akzent: #e3a877;
+  --ruhm-medaille: linear-gradient(145deg, #f6cfa6 0%, #c4834f 45%, #8a5530 100%);
+}
+.ruhm-feuer {
+  --ruhm-akzent: #ffb27a;
+  --ruhm-medaille: linear-gradient(145deg, #ffe08a 0%, #ff8a3d 50%, #d2401f 100%);
+}
+.ruhm-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 10px;
+}
+.ruhm-link:focus-visible {
+  outline: 2px solid var(--ruhm-akzent);
+  outline-offset: 3px;
+}
+.ruhm-medaille {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #0d1f3c;
+  background: var(--ruhm-medaille);
+  box-shadow:
+    0 0 0 2px rgba(13, 31, 60, 0.9),
+    0 0 0 3.5px var(--ruhm-akzent),
+    0 0 18px -2px var(--ruhm-akzent);
+  overflow: hidden;
+  transition: transform 0.25s;
+}
+/* Glanz, der regelmäßig über die Medaille wischt */
+.ruhm-medaille::after {
+  content: '';
+  position: absolute;
+  inset: -20%;
+  background: linear-gradient(115deg, transparent 35%, rgba(255, 255, 255, 0.85) 50%, transparent 65%);
+  transform: translateX(-120%);
+  animation: ruhm-glanz 3.2s ease-in-out 0.8s infinite;
+}
+.ruhm-link:hover .ruhm-medaille {
+  transform: rotate(-8deg) scale(1.06);
+}
+.ruhm-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  animation: ruhm-rein 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.ruhm-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ruhm-akzent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ruhm-titel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 1px;
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.ruhm-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ruhm-punkt {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  flex: none;
+}
+.ruhm-und {
+  color: rgba(255, 255, 255, 0.5);
+  font-weight: 500;
+}
+.ruhm-chip {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #0d1f3c;
+  background: var(--ruhm-akzent);
+}
+.ruhm-detail {
+  margin-top: 2px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ruhm-steuerung {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+.ruhm-pause {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.ruhm-pause:hover {
+  border-color: var(--ruhm-akzent);
+  color: #fff;
+}
+.ruhm-punkte {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+/* Trefferfläche größer als der sichtbare Punkt */
+.ruhm-dot {
+  position: relative;
+  width: 24px;
+  height: 9px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ruhm-dot::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.32);
+  transform: translate(-50%, -50%);
+  transition: background 0.2s, height 0.2s;
+}
+.ruhm-dot:hover::before {
+  background: rgba(255, 255, 255, 0.7);
+}
+.ruhm-dot[aria-current='true']::before {
+  height: 9px;
+  border-radius: 3px;
+  background: var(--ruhm-akzent);
+}
+.ruhm-pause:focus-visible,
+.ruhm-dot:focus-visible {
+  outline: 2px solid var(--ruhm-akzent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+.ruhm-fortschritt {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  background: var(--ruhm-akzent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0.85;
+}
+.ruhm-fortschritt.laeuft {
+  animation: ruhm-fortschritt linear forwards;
+}
+
+@keyframes ruhm-herab {
+  from {
+    transform: translateY(-110%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes ruhm-rein {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes ruhm-glanz {
+  0%,
+  55% {
+    transform: translateX(-120%);
+  }
+  80%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+@keyframes ruhm-fortschritt {
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Platz für den Anhänger, damit er das Siegel nicht berührt (nur wenn er da ist) */
+@media (min-width: 861px) {
+  .ruhm-anker + .titelblatt .titelblatt-inner {
+    padding-top: 124px;
+  }
+}
+
+/* Schmale Bildschirme: als Leiste unter dem Menüband statt als Anhänger */
+@media (max-width: 860px) {
+  .ruhm-anker {
+    height: auto;
+    padding: 0;
+    background: #0d1f3c;
+  }
+  .ruhm {
+    position: relative;
+    right: auto;
+    width: 100%;
+    border-left: 0;
+    border-right: 0;
+    border-radius: 0;
+    padding: 10px 18px 12px;
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ruhm,
+  .ruhm-text,
+  .ruhm-medaille::after {
+    animation: none;
+  }
+}
+
+@media print {
+  .ruhm-anker {
+    display: none !important;
+  }
+}

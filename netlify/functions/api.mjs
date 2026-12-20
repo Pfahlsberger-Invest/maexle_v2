@@ -70,6 +70,154 @@ async function applyDecayIfDue() {
   ]);
 }
 
+// ---------- Sessionsieger ----------
+// In jeder beendeten (nicht-Altbestand-)Session gewinnt, wer die wenigsten
+// Niederlagen hat. Gleichstand → mehr gespielte Runden; sonst geteilter Sieg.
+// Wer in der Session keine Runde gespielt hat, kann nicht gewinnen.
+async function ladeSessionSieger() {
+  return sql`
+    WITH per AS (
+      SELECT r.session_id, rp.player_id,
+             COUNT(*)::int                                          AS runden,
+             COUNT(*) FILTER (WHERE r.loser_id = rp.player_id)::int AS punkte
+      FROM rounds r
+      JOIN round_participants rp ON rp.round_id = r.id
+      JOIN game_sessions gs ON gs.id = r.session_id
+      WHERE gs.ended_at IS NOT NULL AND NOT gs.legacy
+      GROUP BY r.session_id, rp.player_id
+    ),
+    ranked AS (
+      SELECT per.*,
+             RANK() OVER (PARTITION BY session_id ORDER BY punkte ASC, runden DESC) AS rk
+      FROM per
+    )
+    SELECT k.session_id, k.player_id, k.punkte, k.runden, p.name, p.color,
+           (p.archived_at IS NOT NULL) AS archiviert,
+           gs.nr AS session_nr, gs.name AS session_name, gs.ended_at
+    FROM ranked k
+    JOIN players p ON p.id = k.player_id
+    JOIN game_sessions gs ON gs.id = k.session_id
+    WHERE k.rk = 1
+    ORDER BY gs.nr, p.name`;
+}
+
+// ---------- Ruhmeshalle (öffentlich, für das Band auf der Gesetzbuch-Seite) ----------
+// Liefert den letzten Sessionsieger und die All-Time-Rekorde aktiver Spieler.
+const RUHM_MIN_RUNDEN = 20; // Mindestrunden für den Quoten-Rekord
+const person = (p) => ({ name: p.name, color: p.color });
+
+function bestenliste(eintraege, wert, hoeherIstBesser = true) {
+  const gueltig = eintraege.filter((e) => wert(e) != null);
+  if (!gueltig.length) return null;
+  const vergleich = (a, b) => (hoeherIstBesser ? wert(b) - wert(a) : wert(a) - wert(b));
+  gueltig.sort(vergleich);
+  const spitze = wert(gueltig[0]);
+  return { wert: spitze, halter: gueltig.filter((e) => wert(e) === spitze) };
+}
+
+async function getRuhmeshalle() {
+  const [sieger, spieler, [marathon]] = await Promise.all([
+    ladeSessionSieger(),
+    sql`
+      SELECT p.id, p.name, p.color,
+             COALESCE(l.cnt, 0)::int AS punkte,
+             COALESCE(t.cnt, 0)::int AS runden
+      FROM players p
+      LEFT JOIN (SELECT loser_id, COUNT(*) AS cnt FROM rounds GROUP BY loser_id) l ON l.loser_id = p.id
+      LEFT JOIN (SELECT player_id, COUNT(*) AS cnt FROM round_participants GROUP BY player_id) t
+             ON t.player_id = p.id
+      WHERE p.archived_at IS NULL`,
+    sql`
+      SELECT gs.nr, gs.name, gs.started_at, (gs.ended_at IS NULL) AS laeuft, COUNT(r.id)::int AS runden
+      FROM game_sessions gs
+      JOIN rounds r ON r.session_id = gs.id
+      WHERE NOT gs.legacy
+      GROUP BY gs.id
+      ORDER BY runden DESC, gs.nr ASC
+      LIMIT 1`,
+  ]);
+
+  // Sieger je Session (chronologisch nach Session-Nummer)
+  const sessions = [];
+  for (const w of sieger) {
+    let x = sessions[sessions.length - 1];
+    if (!x || x.nr !== w.session_nr) {
+      x = { nr: w.session_nr, name: w.session_name, ended_at: w.ended_at, sieger: [] };
+      sessions.push(x);
+    }
+    x.sieger.push(w);
+  }
+
+  const letzteSession = sessions[sessions.length - 1];
+  const letzte = letzteSession
+    ? {
+        nr: letzteSession.nr,
+        name: letzteSession.name,
+        datum: letzteSession.ended_at,
+        sieger: letzteSession.sieger.map(person),
+        punkte: letzteSession.sieger[0].punkte,
+        runden: letzteSession.sieger[0].runden,
+      }
+    : null;
+
+  // Siege und Serien je Spieler (nur aktive Spieler können Rekorde halten)
+  const aktiv = new Map(spieler.map((p) => [p.id, { ...p, siege: 0, serie: 0, besteSerie: 0 }]));
+  for (const x of sessions) {
+    const ids = new Set(x.sieger.map((w) => w.player_id));
+    for (const p of aktiv.values()) {
+      if (ids.has(p.id)) {
+        p.siege += 1;
+        p.serie += 1;
+        p.besteSerie = Math.max(p.besteSerie, p.serie);
+      } else {
+        p.serie = 0;
+      }
+    }
+  }
+  const liste = [...aktiv.values()];
+  const rekorde = [];
+
+  const siege = bestenliste(liste, (p) => (p.siege > 0 ? p.siege : null));
+  if (siege) rekorde.push({ typ: 'siege', wert: siege.wert, halter: siege.halter.map(person) });
+
+  const serie = bestenliste(liste, (p) => (p.besteSerie >= 2 ? p.besteSerie : null));
+  if (serie) {
+    rekorde.push({
+      typ: 'serie',
+      wert: serie.wert,
+      halter: serie.halter.map(person),
+      laeuft: serie.halter.some((p) => p.serie === serie.wert),
+    });
+  }
+
+  const quote = bestenliste(
+    liste,
+    (p) => (p.runden >= RUHM_MIN_RUNDEN ? Math.round((p.punkte / p.runden) * 1000) / 10 : null),
+    false
+  );
+  if (quote) {
+    rekorde.push({
+      typ: 'quote',
+      wert: quote.wert,
+      halter: quote.halter.map(person),
+      min_runden: RUHM_MIN_RUNDEN,
+    });
+  }
+
+  if (marathon) {
+    rekorde.push({
+      typ: 'marathon',
+      wert: marathon.runden,
+      session: { nr: marathon.nr, name: marathon.name, datum: marathon.started_at, laeuft: marathon.laeuft },
+    });
+  }
+
+  const runden = bestenliste(liste, (p) => (p.runden > 0 ? p.runden : null));
+  if (runden) rekorde.push({ typ: 'runden', wert: runden.wert, halter: runden.halter.map(person) });
+
+  return { letzte, rekorde, sessions_gewertet: sessions.length };
+}
+
 // ---------- read full state ----------
 // scope (Statistik-Auswahl): 'session' (laufende Session, Standard), 'today', 'all' oder eine Session-UUID
 async function getFullState(req, url) {
@@ -141,13 +289,29 @@ async function getFullState(req, url) {
   `;
 
   const sessions = await sql`
-    SELECT s.id, s.nr, s.name, s.started_at, s.ended_at,
+    SELECT s.id, s.nr, s.name, s.started_at, s.ended_at, s.legacy,
            (SELECT COUNT(*)::int FROM rounds r WHERE r.session_id = s.id)          AS runden,
            (SELECT COUNT(*)::int FROM session_players sp WHERE sp.session_id = s.id) AS spieler
     FROM game_sessions s
     ORDER BY s.started_at DESC
     LIMIT ${SESSION_LIST_LIMIT}`;
   const [{ next_nr }] = await sql`SELECT COALESCE(MAX(nr), 0) + 1 AS next_nr FROM game_sessions`;
+
+  const sieger = await ladeSessionSieger();
+
+  const siegerJeSession = new Map();
+  const siegeJeSpieler = new Map();
+  for (const w of sieger) {
+    if (!siegerJeSession.has(w.session_id)) siegerJeSession.set(w.session_id, []);
+    siegerJeSession.get(w.session_id).push({
+      id: w.player_id,
+      name: w.name,
+      color: w.color,
+      punkte: w.punkte,
+      runden: w.runden,
+    });
+    siegeJeSpieler.set(w.player_id, (siegeJeSpieler.get(w.player_id) || 0) + 1);
+  }
   const [{ total }] = await sql`
     SELECT COUNT(*)::int AS total FROM rounds r
     WHERE ${scopeKind} = 'all'
@@ -204,7 +368,7 @@ async function getFullState(req, url) {
   return {
     session: active || null,
     scope: { kind: scopeKind, id: scopeId, runden: total },
-    sessions,
+    sessions: sessions.map((x) => ({ ...x, sieger: siegerJeSession.get(x.id) || [] })),
     next_nr,
     players: players.map((p) => ({
       id: p.id,
@@ -215,6 +379,7 @@ async function getFullState(req, url) {
       in_session: p.in_session,
       in_game: p.in_game,
       in_scope: p.in_scope,
+      session_siege: siegeJeSpieler.get(p.id) || 0,
       session: { punkte: p.cur_punkte, runden: p.cur_runden },
       scope: { punkte: p.sc_punkte, runden: p.sc_runden },
     })),
@@ -225,6 +390,7 @@ async function getFullState(req, url) {
       schande_score: p.schande_score,
       archived_at: p.archived_at,
       is_core: isCore(p.name),
+      session_siege: siegeJeSpieler.get(p.id) || 0,
       all_time: { punkte: p.at_punkte, runden: p.at_runden },
     })),
     audit,
@@ -246,6 +412,18 @@ export default async (req) => {
     }
 
     // GET /guestbook — sichtbare Gästebuch-Einträge, neueste zuerst
+    // GET /ruhmeshalle — öffentliche Rekorde für die Gesetzbuch-Seite (1 Min. Browser-Cache)
+    if (method === 'GET' && path === '/ruhmeshalle') {
+      const daten = await getRuhmeshalle();
+      return new Response(JSON.stringify(daten), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=60',
+        },
+      });
+    }
+
     if (method === 'GET' && path === '/guestbook') {
       const rows = await sql`
         SELECT id, name, message, level, created_at

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ABBILDUNGEN, FUSSZEILE, GESETZ_TITEL, PARAGRAPHEN, PRAEAMBEL, TITELBLATT, gendern } from './content.js';
 import { GenusContext, useGenus, GesetzText, IconArrowUpRight, IconLink, IconPrint } from './ui.jsx';
 import Siegel from './Siegel.jsx';
+import Ruhmeshalle from './Ruhmeshalle.jsx';
 import { GaestebuchBanner, GaestebuchDialog, IconFeder, useGaestebuch } from './Gaestebuch.jsx';
 import Abb1Wahrscheinlichkeiten from './figures/Abb1Wahrscheinlichkeiten.jsx';
 import Abb2Zielkonflikt from './figures/Abb2Zielkonflikt.jsx';
@@ -402,6 +403,7 @@ export default function GesetzbuchApp() {
     <GenusContext.Provider value={genus}>
     <div className="meg">
       <Kopfzeile aktiv={aktiv} />
+      <Ruhmeshalle />
       <Titelblatt onGaestebuch={() => setGbOffen(true)} />
       <div className="layout">
         <aside className="layout-aside">

@@ -19,14 +19,21 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 -- TABLE: game_sessions
 -- nr: fortlaufende, menschenlesbare Session-ID (#1, #2, …)
 -- ended_at IS NULL = laufende Session (höchstens eine gleichzeitig)
+-- legacy = true: Sammel-Session für Runden aus der Zeit vor Sessions
+--                (zählt nicht für Session-Siege)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS game_sessions (
   id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   nr          integer     NOT NULL UNIQUE,
   name        text        CHECK (name IS NULL OR char_length(btrim(name)) BETWEEN 1 AND 80),
   started_at  timestamptz NOT NULL DEFAULT now(),
-  ended_at    timestamptz
+  ended_at    timestamptz,
+  legacy      boolean     NOT NULL DEFAULT false
 );
+
+-- Für Datenbanken, in denen die Tabelle schon ohne diese Spalte angelegt wurde
+ALTER TABLE game_sessions
+  ADD COLUMN IF NOT EXISTS legacy boolean NOT NULL DEFAULT false;
 
 -- Es kann immer nur eine laufende Session geben
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_game_sessions_open
@@ -70,9 +77,9 @@ BEGIN
     SELECT id INTO alt_id FROM game_sessions WHERE name = 'Altbestand (vor Sessions)' LIMIT 1;
 
     IF alt_id IS NULL THEN
-      INSERT INTO game_sessions (nr, name, started_at, ended_at)
+      INSERT INTO game_sessions (nr, name, started_at, ended_at, legacy)
       SELECT (SELECT COALESCE(MAX(nr), 0) + 1 FROM game_sessions),
-             'Altbestand (vor Sessions)', MIN(played_at), MAX(played_at)
+             'Altbestand (vor Sessions)', MIN(played_at), MAX(played_at), true
       FROM rounds WHERE session_id IS NULL
       RETURNING id INTO alt_id;
     END IF;
@@ -88,10 +95,14 @@ BEGIN
   END IF;
 END $$;
 
+-- Falls das Skript schon einmal ohne die legacy-Spalte gelaufen ist
+UPDATE game_sessions SET legacy = true
+WHERE name = 'Altbestand (vor Sessions)' AND NOT legacy;
+
 -- ============================================================
 -- Kontrolle
 -- ============================================================
-SELECT s.nr, s.name, s.started_at, s.ended_at,
+SELECT s.nr, s.name, s.legacy, s.started_at, s.ended_at,
        (SELECT COUNT(*) FROM rounds r WHERE r.session_id = s.id)          AS runden,
        (SELECT COUNT(*) FROM session_players sp WHERE sp.session_id = s.id) AS spieler
 FROM game_sessions s

@@ -35,6 +35,15 @@ Session „Altbestand (vor Sessions)“, damit die All-Time-Statistik erhalten b
 - Es läuft immer höchstens eine Session; „Neue Mäxle Session“ beendet die laufende.
 - „Im Spiel“/pausiert gilt pro Session; der Ewige-Schande-Score bleibt global.
 - In der Statistik wählt ein Dropdown eine Session, „Heute“ oder „All Time“.
+- **Sessionsieg:** Wenn eine Session beendet ist, gewinnt, wer darin die wenigsten Niederlagen hat
+  (bei Gleichstand: mehr gespielte Runden, sonst geteilter Sieg; ohne gespielte Runde kein Sieg).
+  Die Karte „Session-Siege“ zählt die Siege über alle beendeten Sessions; der Altbestand zählt nicht.
+  Wer das Skript schon vor diesem Feature ausgeführt hat, führt es einfach noch einmal aus.
+- **Ruhmeshalle auf der Gesetzbuch-Seite:** Ein Band rechts unter dem Menüband zeigt den letzten
+  Sessionsieger und schaltet durch die All-Time-Rekorde aktiver Spieler (meiste Session-Siege,
+  längste Siegesserie, beste Quote ab 20 Runden, Marathon-Session, meiste Runden). Daten kommen
+  aus `GET /api/ruhmeshalle` (1 Minute Browser-Cache); ohne Daten bleibt das Band ausgeblendet.
+  Unter `npm run dev` liefert der Vite-Mock Beispieldaten.
 
 ### 2. Lokale Konfiguration
 

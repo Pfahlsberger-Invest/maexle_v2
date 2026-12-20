@@ -439,17 +439,66 @@ export default function App() {
       quote: p.scope.runden > 0 ? p.scope.punkte / p.scope.runden : null,
     }));
 
+  // In einer Session zählt die Sieger-Regel: wenigste Niederlagen, bei Gleichstand
+  // mehr gespielte Runden (sonst geteilter Sieg). Heute/All Time: niedrigste Quote.
+  const sessionRule = scope.kind === 'session' && !scopeSession?.legacy;
+  const vergleich = sessionRule
+    ? (a, b) => a.punkte - b.punkte || b.runden - a.runden
+    : (a, b) => a.quote - b.quote;
   const sorted = [...stats].sort((a, b) => {
     if (a.quote === null && b.quote === null) return 0;
     if (a.quote === null) return 1;
     if (b.quote === null) return -1;
-    return a.quote - b.quote;
+    return vergleich(a, b);
   });
   const ranked = sorted.filter((s) => s.quote !== null);
   const totalRounds = scope.runden ?? 0;
   const leader = ranked[0] || null;
-  const loser = ranked.length > 1 ? ranked[ranked.length - 1] : null;
   const hasAny = ranked.length > 0;
+  const scopeEnded = !!scopeSession?.ended_at;
+  // Sieger der gewählten Session: beendet → vom Server (inkl. archivierter Spieler),
+  // laufend → aktueller Stand nach derselben Regel
+  const gewinner = !sessionRule
+    ? leader
+      ? [leader]
+      : []
+    : scopeEnded
+    ? scopeSession.sieger || []
+    : ranked.filter((r) => leader && vergleich(r, leader) === 0);
+  const gewinnerIds = new Set(gewinner.map((g) => g.id));
+  const verfolger = ranked.find((r) => !gewinnerIds.has(r.id)) || null;
+  const loser =
+    ranked.length > 1 && !gewinnerIds.has(ranked[ranked.length - 1].id)
+      ? ranked[ranked.length - 1]
+      : null;
+  const fmtNiederlagen = (n) => `${n} ${n === 1 ? 'niederlage' : 'niederlagen'}`;
+  const fmtRunden = (n) => `${n} ${n === 1 ? 'runde' : 'runden'}`;
+  const siegerNamen = (liste) => liste.map((g) => g.name).join(' & ');
+
+  // Laufende Session: wer würde gewinnen, wenn jetzt Schluss wäre?
+  const siegkurs = (() => {
+    const aktiv = sessionPlayers
+      .filter((p) => p.session.runden > 0)
+      .map((p) => ({ ...p, punkte: p.session.punkte, runden: p.session.runden }))
+      .sort((a, b) => a.punkte - b.punkte || b.runden - a.runden);
+    if (!aktiv.length) return [];
+    return aktiv.filter((p) => p.punkte === aktiv[0].punkte && p.runden === aktiv[0].runden);
+  })();
+
+  // Session-Siege über alle beendeten Sessions (ohne Altbestand)
+  const gewerteteSessions = sessions.filter((x) => x.ended_at && !x.legacy && x.sieger?.length);
+  const siegerliste = players
+    .filter((p) => p.session_siege > 0)
+    .map((p) => ({
+      ...p,
+      gewonnen: gewerteteSessions
+        .filter((x) => x.sieger.some((g) => g.id === p.id))
+        .map((x) => ({ nr: x.nr, geteilt: x.sieger.length > 1 }))
+        .sort((a, b) => a.nr - b.nr),
+    }))
+    .sort((a, b) => b.session_siege - a.session_siege || a.name.localeCompare(b.name, 'de'));
+  const meisteSiege = siegerliste[0]?.session_siege || 1;
+  const letzteGewertete = gewerteteSessions[0] || null;
   const fmtQuote = (q) => (q === null ? '—' : `${(q * 100).toFixed(1)}%`);
   const playersInGame = sessionPlayers.filter((p) => p.in_game).length;
   const fmtDatum = (ts) =>
@@ -657,6 +706,12 @@ export default function App() {
                 seit {fmtUhrzeit(session.started_at)} uhr · {fmtDatum(session.started_at)} · {laufendeRunden}{' '}
                 {laufendeRunden === 1 ? 'runde' : 'runden'} · {sessionPlayers.length} spieler
               </div>
+              {siegkurs.length > 0 && (
+                <div className="mono text-[11px] text-amber-300 mt-1 flex items-center gap-1.5">
+                  <Trophy size={11} /> auf siegkurs: {siegerNamen(siegkurs)} ·{' '}
+                  {fmtNiederlagen(siegkurs[0].punkte)} in {fmtRunden(siegkurs[0].runden)}
+                </div>
+              )}
             </div>
             <button
               onClick={endSession}
@@ -680,6 +735,27 @@ export default function App() {
               jedes spiel startet mit einer session: id bekommen, optional einen namen geben, spieler
               auswählen, anlegen – und los.
             </p>
+            {letzteGewertete && (
+              <p className="mt-5 inline-flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-4 py-2 rounded-xl bg-amber-50 border border-amber-200 text-sm font-bold text-stone-700">
+                <Trophy size={14} className="text-amber-500" />
+                Session {sessionLabel(letzteGewertete)} gewonnen von
+                {letzteGewertete.sieger.map((g, i) => (
+                  <span key={g.id} className="font-black text-stone-900 inline-flex items-center gap-1">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-stone-900"
+                      style={{ backgroundColor: g.color }}
+                      aria-hidden="true"
+                    />
+                    {g.name}
+                    {i < letzteGewertete.sieger.length - 1 ? ' &' : ''}
+                  </span>
+                ))}
+                <span className="mono text-[11px] font-normal text-stone-500">
+                  ({fmtNiederlagen(letzteGewertete.sieger[0].punkte)} in{' '}
+                  {fmtRunden(letzteGewertete.sieger[0].runden)})
+                </span>
+              </p>
+            )}
             <button
               onClick={() => setSessionDialogOpen(true)}
               className="mt-6 px-7 py-4 rounded-2xl font-black text-lg inline-flex items-center gap-2 bg-rose-500 text-white border-2 border-stone-900 shadow-[0_3px_0_0_rgba(0,0,0,0.9)] hover:-translate-y-0.5 hover:shadow-[0_5px_0_0_rgba(0,0,0,0.9)] active:translate-y-0 active:shadow-[0_1px_0_0_rgba(0,0,0,0.9)] transition-all"
@@ -794,6 +870,15 @@ export default function App() {
                 <div className="mono text-[11px] font-bold text-stone-600 mt-1">
                   Quote: <span className="text-stone-900">{fmtQuote(stat.quote)}</span>
                 </div>
+                {person.session_siege > 0 && (
+                  <div
+                    className="absolute bottom-2 left-5 mono text-[10px] font-bold tabular-nums flex items-center gap-1 text-amber-600"
+                    title={`${person.session_siege} ${person.session_siege === 1 ? 'Session' : 'Sessions'} gewonnen`}
+                  >
+                    <Trophy size={9} />
+                    {person.session_siege}
+                  </div>
+                )}
                 {hasSchande && (
                   <div
                     className="absolute bottom-2 right-3 mono text-[10px] font-bold tabular-nums flex items-center gap-1"
@@ -904,6 +989,7 @@ export default function App() {
                           {sessionLabel(x)}
                           {x.id === session?.id ? ' (läuft)' : ` – ${fmtDatum(x.started_at)}`} · {x.runden}{' '}
                           {x.runden === 1 ? 'Runde' : 'Runden'}
+                          {x.sieger?.length ? ` · 🏆 ${siegerNamen(x.sieger)}` : ''}
                         </option>
                       ))}
                     </optgroup>
@@ -941,30 +1027,59 @@ export default function App() {
                 {totalRounds}
               </div>
             </div>
-            {leader && hasAny && (
-              <div>
+            {hasAny && gewinner.length > 0 && (
+              <div className="min-w-0">
                 <div className="mono text-[10px] uppercase tracking-widest text-stone-500 mb-1 flex items-center gap-1">
-                  <Trophy size={10} /> Spitzenreiter
+                  <Trophy size={10} />{' '}
+                  {!sessionRule
+                    ? 'Spitzenreiter'
+                    : scopeEnded
+                    ? gewinner.length > 1
+                      ? 'Sessionsieger (geteilt)'
+                      : 'Sessionsieger'
+                    : 'Auf Siegkurs'}
                 </div>
-                <div className="text-4xl font-black" style={{ color: leader.color }}>
-                  {leader.name}
+                <div className="text-4xl font-black flex flex-wrap gap-x-2">
+                  {gewinner.map((g, i) => (
+                    <span key={g.id} style={{ color: g.color }}>
+                      {g.name}
+                      {i < gewinner.length - 1 && <span className="text-stone-300"> &amp;</span>}
+                    </span>
+                  ))}
                 </div>
                 <div className="mono text-[11px] text-stone-500 mt-0.5 tabular-nums">
-                  {fmtQuote(leader.quote)} · {leader.punkte}/{leader.runden}
+                  {sessionRule
+                    ? `${fmtNiederlagen(gewinner[0].punkte)} in ${fmtRunden(gewinner[0].runden)}`
+                    : `${fmtQuote(leader.quote)} · ${leader.punkte}/${leader.runden}`}
                 </div>
               </div>
             )}
-            {hasAny && leader && ranked[1] && (
+            {hasAny && gewinner.length === 1 && verfolger && (
               <div>
                 <div className="mono text-[10px] uppercase tracking-widest text-stone-500 mb-1">
                   Vorsprung
                 </div>
-                <div className="text-4xl font-black text-stone-900 tabular-nums">
-                  −{((ranked[1].quote - leader.quote) * 100).toFixed(1)}%
-                </div>
+                {sessionRule ? (
+                  <>
+                    <div className="text-4xl font-black text-stone-900 tabular-nums">
+                      {verfolger.punkte > gewinner[0].punkte
+                        ? `−${verfolger.punkte - gewinner[0].punkte}`
+                        : '±0'}
+                    </div>
+                    <div className="mono text-[11px] text-stone-500 mt-0.5">
+                      {verfolger.punkte > gewinner[0].punkte
+                        ? `${verfolger.punkte - gewinner[0].punkte === 1 ? 'niederlage' : 'niederlagen'} weniger als ${verfolger.name}`
+                        : `mehr runden als ${verfolger.name}`}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-4xl font-black text-stone-900 tabular-nums">
+                    −{((verfolger.quote - leader.quote) * 100).toFixed(1)}%
+                  </div>
+                )}
               </div>
             )}
-            {hasAny && loser && loser.id !== leader.id && (
+            {hasAny && loser && (
               <div>
                 <div className="mono text-[10px] uppercase tracking-widest text-stone-500 mb-1 flex items-center gap-1">
                   <Skull size={10} /> Schlusslicht
@@ -973,13 +1088,19 @@ export default function App() {
                   {loser.name}
                 </div>
                 <div className="mono text-[11px] text-stone-500 mt-0.5 tabular-nums">
-                  {fmtQuote(loser.quote)} · {loser.punkte}/{loser.runden}
+                  {sessionRule
+                    ? `${fmtNiederlagen(loser.punkte)} in ${fmtRunden(loser.runden)}`
+                    : `${fmtQuote(loser.quote)} · ${loser.punkte}/${loser.runden}`}
                 </div>
               </div>
             )}
           </div>
           <div className="mono text-[10px] text-stone-400 mb-6 italic flex items-center gap-3 flex-wrap">
-            <span>// niedrigere quote = besser (punkte ÷ runden)</span>
+            <span>
+              {sessionRule
+                ? '// sessionsieg: wenigste niederlagen · bei gleichstand mehr runden'
+                : '// niedrigere quote = besser (punkte ÷ runden)'}
+            </span>
             {scopeIsActiveSession && (
               <span className="text-emerald-600">● {playersInGame} im spiel</span>
             )}
@@ -1058,17 +1179,23 @@ export default function App() {
             <div className="mt-6 pt-6 border-t border-stone-200">
               <div className="mono text-[10px] uppercase tracking-widest text-stone-500 mb-3 flex items-center justify-between">
                 <span>Ranking</span>
-                <span className="text-stone-400 normal-case tracking-normal">quote: weniger ist besser</span>
+                <span className="text-stone-400 normal-case tracking-normal">
+                  {sessionRule ? 'niederlagen: weniger ist besser' : 'quote: weniger ist besser'}
+                </span>
               </div>
               <div className="space-y-2">
                 {sorted.map((s) => {
                   const hasQuote = s.quote !== null;
                   const worstQuote = Math.max(...sorted.map((p) => p.quote ?? 0), 0.0001);
-                  const pct = hasQuote ? (s.quote / worstQuote) * 100 : 0;
+                  const meistePunkte = Math.max(...ranked.map((p) => p.punkte), 1);
+                  const pct = !hasQuote
+                    ? 0
+                    : sessionRule
+                    ? (s.punkte / meistePunkte) * 100
+                    : (s.quote / worstQuote) * 100;
                   const rankedIndex = ranked.findIndex((r) => r.id === s.id);
-                  const isLeader = hasQuote && rankedIndex === 0;
-                  const isLoser =
-                    hasQuote && ranked.length > 1 && rankedIndex === ranked.length - 1;
+                  const isLeader = hasQuote && gewinnerIds.has(s.id);
+                  const isLoser = hasQuote && loser?.id === s.id;
                   return (
                     <div key={s.id} className={`flex items-center gap-3 ${!hasQuote ? 'opacity-50' : ''}`}>
                       <div className="mono text-xs text-stone-400 w-5 tabular-nums">
@@ -1094,12 +1221,28 @@ export default function App() {
                           />
                         )}
                       </div>
-                      <div className="font-black text-stone-900 tabular-nums w-16 text-right text-sm">
-                        {fmtQuote(s.quote)}
-                      </div>
-                      <div className="mono text-[10px] text-stone-400 tabular-nums w-12 text-right">
-                        {s.punkte}/{s.runden}
-                      </div>
+                      {sessionRule ? (
+                        <>
+                          <div
+                            className="font-black text-stone-900 tabular-nums w-16 text-right text-sm"
+                            title="Niederlagen"
+                          >
+                            {hasQuote ? s.punkte : '—'}
+                          </div>
+                          <div className="mono text-[10px] text-stone-400 tabular-nums w-12 text-right">
+                            von {s.runden}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="font-black text-stone-900 tabular-nums w-16 text-right text-sm">
+                            {fmtQuote(s.quote)}
+                          </div>
+                          <div className="mono text-[10px] text-stone-400 tabular-nums w-12 text-right">
+                            {s.punkte}/{s.runden}
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })}
@@ -1107,6 +1250,86 @@ export default function App() {
             </div>
           )}
         </div>
+
+        {/* Session-Siege */}
+        <section
+          aria-labelledby="session-siege-titel"
+          className="mt-6 bg-white rounded-3xl p-5 md:p-8 border-2 border-stone-900 shadow-[0_4px_0_0_rgba(0,0,0,0.9)]"
+        >
+          <div className="flex items-end justify-between flex-wrap gap-2 mb-5">
+            <div>
+              <div className="mono text-[10px] uppercase tracking-widest text-stone-500 mb-1 flex items-center gap-1.5">
+                <Trophy size={11} /> alle beendeten sessions
+              </div>
+              <h2 id="session-siege-titel" className="text-3xl font-black text-stone-900 tracking-tight">
+                Session-Siege
+              </h2>
+            </div>
+            <div className="mono text-[11px] text-stone-400 text-right">
+              {gewerteteSessions.length} {gewerteteSessions.length === 1 ? 'session' : 'sessions'} gewertet
+              <br />
+              sieg = wenigste niederlagen
+            </div>
+          </div>
+
+          {siegerliste.length === 0 ? (
+            <div className="text-center py-8 text-stone-400">
+              <div className="text-4xl mb-2" aria-hidden="true">🏆</div>
+              <div className="font-bold text-stone-600">Noch kein Sessionsieger.</div>
+              <div className="text-sm mt-1 mono">
+                der sieger wird ermittelt, sobald eine session beendet ist
+              </div>
+            </div>
+          ) : (
+            <ol className="space-y-3">
+              {siegerliste.map((p) => {
+                // Gleich viele Siege → gleicher Platz
+                const platz = 1 + siegerliste.filter((x) => x.session_siege > p.session_siege).length;
+                return (
+                  <li key={p.id} className="flex items-center gap-3">
+                    <div className="mono text-xs text-stone-400 w-5 tabular-nums">
+                      {platz}.
+                    </div>
+                    <div className="w-4 flex justify-center">
+                      {platz === 1 && <Trophy size={13} className="text-amber-500" />}
+                    </div>
+                    <div className="min-w-0 w-24 md:w-36">
+                      <div className="font-bold text-stone-900 truncate flex items-center gap-1.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-stone-900 flex-shrink-0"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        {p.name}
+                      </div>
+                      {p.gewonnen.length > 0 && (
+                        <div className="mono text-[10px] text-stone-400 truncate" title="Gewonnene Sessions">
+                          {p.gewonnen.map((g) => `#${g.nr}${g.geteilt ? '*' : ''}`).join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 h-2 bg-stone-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{
+                          width: `${(p.session_siege / meisteSiege) * 100}%`,
+                          backgroundColor: p.color,
+                        }}
+                      />
+                    </div>
+                    <div className="font-black text-stone-900 tabular-nums w-20 text-right text-sm">
+                      {p.session_siege} {p.session_siege === 1 ? 'Sieg' : 'Siege'}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {siegerliste.some((p) => p.gewonnen.some((g) => g.geteilt)) && (
+            <div className="mono text-[10px] text-stone-400 mt-4">
+              * geteilter sieg: gleich viele niederlagen und gleich viele runden
+            </div>
+          )}
+        </section>
 
         <div className="mt-6 text-center mono text-[10px] text-stone-400">
           neon postgres backend · daten geteilt zwischen allen browsern · ★ = core-spieler

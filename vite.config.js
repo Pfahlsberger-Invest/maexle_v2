@@ -47,6 +47,32 @@ function gaestebuchDevMock() {
           antwort(201, neu);
         });
       });
+
+      // Beispieldaten für das Ruhmeshallen-Band (nur lokal, keine echten Ergebnisse)
+      server.middlewares.use('/api/ruhmeshalle', (req, res) => {
+        const gestern = new Date(Date.now() - 86400000).toISOString();
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(
+          JSON.stringify({
+            letzte: {
+              nr: 12,
+              name: 'Dev-Vorschau',
+              datum: gestern,
+              sieger: [{ name: 'Testspieler', color: '#4ECDC4' }],
+              punkte: 2,
+              runden: 24,
+            },
+            rekorde: [
+              { typ: 'siege', wert: 5, halter: [{ name: 'Testspieler', color: '#4ECDC4' }] },
+              { typ: 'serie', wert: 3, laeuft: true, halter: [{ name: 'Testspieler', color: '#4ECDC4' }] },
+              { typ: 'quote', wert: 18.4, min_runden: 20, halter: [{ name: 'Beispiel', color: '#FFD93D' }] },
+              { typ: 'marathon', wert: 61, session: { nr: 7, name: 'Lange Nacht', datum: gestern, laeuft: false } },
+              { typ: 'runden', wert: 412, halter: [{ name: 'Beispiel', color: '#FFD93D' }] },
+            ],
+            sessions_gewertet: 11,
+          })
+        );
+      });
     },
   };
 }
