@@ -12,8 +12,6 @@ import {
 import {
   Plus,
   Trophy,
-  Calendar,
-  Clock,
   Trash2,
   RotateCcw,
   Skull,
@@ -24,7 +22,14 @@ import {
   Archive as ArchiveIcon,
   Heart,
   Lock,
+  Dices,
+  Pencil,
+  Flag,
+  UserPlus,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
+import SessionDialog from './SessionDialog.jsx';
 
 const COLORS = [
   '#FF6B6B', '#4ECDC4', '#FFD93D', '#A78BFA',
@@ -60,13 +65,23 @@ export default function App() {
   const [archived, setArchived] = useState([]);
   const [audit, setAudit] = useState([]);
   const [yourIp, setYourIp] = useState(null);
+  const [session, setSession] = useState(null); // laufende Session oder null
+  const [sessions, setSessions] = useState([]);
+  const [nextNr, setNextNr] = useState(1);
+  const [scope, setScope] = useState({ kind: 'all', id: null, runden: 0 });
 
   // Load state
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   // UI state
-  const [activeTab, setActiveTab] = useState('today');
+  // Statistik-Auswahl: 'auto' (= laufende Session), 'today', 'all' oder Session-UUID
+  const [statScope, setStatScope] = useState('auto');
+  const statScopeRef = useRef('auto');
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [sessionDialogOpen, setSessionDialogOpen] = useState(false);
+  const [nameEdit, setNameEdit] = useState(null); // null oder aktueller Entwurf
+  const [endConfirm, setEndConfirm] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState('');
   const [lastClicked, setLastClicked] = useState(null);
@@ -80,12 +95,19 @@ export default function App() {
 
   // ---------- data loading ----------
   const refresh = useCallback(async () => {
+    const gewuenscht = statScopeRef.current;
     try {
-      const data = await api('/state');
+      const qs = gewuenscht === 'auto' ? '' : `?scope=${encodeURIComponent(gewuenscht)}`;
+      const data = await api('/state' + qs);
+      if (statScopeRef.current !== gewuenscht) return; // Auswahl hat sich inzwischen geändert
       setPlayers(data.players || []);
       setArchived(data.archived || []);
       setAudit(data.audit || []);
       setYourIp(data.your_ip || null);
+      setSession(data.session || null);
+      setSessions(data.sessions || []);
+      setNextNr(data.next_nr || 1);
+      setScope(data.scope || { kind: 'all', id: null, runden: 0 });
       setError(null);
     } catch (e) {
       console.error(e);
@@ -107,13 +129,22 @@ export default function App() {
         !schandeModal &&
         !auditOpen &&
         !archiveOpen &&
-        !passwordPrompt
+        !passwordPrompt &&
+        !sessionDialogOpen
       ) {
         refresh();
       }
     }, POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [refresh, schandeModal, auditOpen, archiveOpen, passwordPrompt]);
+  }, [refresh, schandeModal, auditOpen, archiveOpen, passwordPrompt, sessionDialogOpen]);
+
+  const waehleStatScope = async (wert) => {
+    statScopeRef.current = wert;
+    setStatScope(wert);
+    setStatsLoading(true);
+    await refresh();
+    setStatsLoading(false);
+  };
 
   // ---------- mutations ----------
   const withInflight = async (fn) => {
@@ -125,35 +156,40 @@ export default function App() {
     }
   };
 
+  // Verlierer einer Runde in der laufenden Session melden.
+  // Teilnehmer = alle Spieler der Session, die gerade "im Spiel" sind (bestimmt der Server).
   const handleClick = async (personId) => {
     const person = players.find((p) => p.id === personId);
-    if (!person || !person.in_game) return;
+    if (!session || !person || !person.in_session || !person.in_game) return;
     setLastClicked(personId);
     setTimeout(() => setLastClicked(null), 400);
 
-    // Optimistic
+    // Optimistic: laufende Session + Statistik, sofern sie diese Runde enthält
+    const scopeZaehlt =
+      scope.kind === 'all' || scope.kind === 'today' || scope.id === session.id;
+    const plus = (st, isLoser) => ({
+      punkte: st.punkte + (isLoser ? 1 : 0),
+      runden: st.runden + 1,
+    });
     setPlayers((prev) =>
       prev.map((p) => {
-        if (!p.in_game) return p;
+        if (!p.in_session || !p.in_game) return p;
         const isLoser = p.id === personId;
         return {
           ...p,
-          today: {
-            punkte: p.today.punkte + (isLoser ? 1 : 0),
-            runden: p.today.runden + 1,
-          },
-          all_time: {
-            punkte: p.all_time.punkte + (isLoser ? 1 : 0),
-            runden: p.all_time.runden + 1,
-          },
+          session: plus(p.session, isLoser),
+          scope: scopeZaehlt ? plus(p.scope, isLoser) : p.scope,
         };
       })
     );
+    if (scopeZaehlt) setScope((sc) => ({ ...sc, runden: sc.runden + 1 }));
+    setSessions((prev) =>
+      prev.map((x) => (x.id === session.id ? { ...x, runden: x.runden + 1 } : x))
+    );
 
-    const participants = players.filter((p) => p.in_game).map((p) => p.id);
     try {
       await withInflight(() =>
-        api('/rounds', { method: 'POST', body: { loser_id: personId, participants } })
+        api('/rounds', { method: 'POST', body: { loser_id: personId, session_id: session.id } })
       );
       refresh();
     } catch (e) {
@@ -162,16 +198,20 @@ export default function App() {
     }
   };
 
+  // Spieler in der laufenden Session pausieren / zurückholen
   const togglePersonInGame = async (id) => {
     const person = players.find((p) => p.id === id);
-    if (!person) return;
+    if (!session || !person) return;
     const newValue = !person.in_game;
     setPlayers((prev) =>
       prev.map((p) => (p.id === id ? { ...p, in_game: newValue } : p))
     );
     try {
       await withInflight(() =>
-        api(`/players/${id}`, { method: 'PATCH', body: { in_game: newValue } })
+        api(`/sessions/${session.id}/players/${id}`, {
+          method: 'PATCH',
+          body: { in_game: newValue },
+        })
       );
     } catch (e) {
       setError(e.message);
@@ -179,17 +219,103 @@ export default function App() {
     }
   };
 
+  const freieFarbe = (bereitsVergeben = []) => {
+    const used = new Set([
+      ...players.map((p) => p.color),
+      ...archived.map((p) => p.color),
+      ...bereitsVergeben,
+    ]);
+    return (
+      COLORS.find((c) => !used.has(c)) ||
+      COLORS[(players.length + bereitsVergeben.length) % COLORS.length]
+    );
+  };
+
+  // Bekannten Spieler zur laufenden Session hinzufügen
+  const addToSession = async (playerId) => {
+    if (!session) return;
+    try {
+      await withInflight(() =>
+        api(`/sessions/${session.id}/players`, { method: 'POST', body: { player_id: playerId } })
+      );
+      refresh();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  // Neue Session anlegen: erst neue Spieler anlegen, dann die Session
+  const createSession = async ({ name, playerIds, neueNamen }) => {
+    const ids = [...playerIds];
+    const farben = [];
+    for (const n of neueNamen) {
+      const color = freieFarbe(farben);
+      farben.push(color);
+      const p = await withInflight(() =>
+        api('/players', { method: 'POST', body: { name: n, color } })
+      );
+      ids.push(p.id);
+    }
+    await withInflight(() =>
+      api('/sessions', { method: 'POST', body: { name, player_ids: ids } })
+    );
+    statScopeRef.current = 'auto';
+    setStatScope('auto');
+    setSessionDialogOpen(false);
+    setShowAdd(false);
+    setEndConfirm(false);
+    await refresh();
+  };
+
+  const saveSessionName = async () => {
+    if (!session || nameEdit === null) return;
+    const name = nameEdit.replace(/\s+/g, ' ').trim();
+    setNameEdit(null);
+    if (name === (session.name || '')) return;
+    setSession((s) => (s ? { ...s, name: name || null } : s));
+    try {
+      await withInflight(() =>
+        api(`/sessions/${session.id}`, { method: 'PATCH', body: { name } })
+      );
+      refresh();
+    } catch (e) {
+      setError(e.message);
+      refresh();
+    }
+  };
+
+  const endSession = async () => {
+    if (!session) return;
+    if (!endConfirm) {
+      setEndConfirm(true);
+      setTimeout(() => setEndConfirm(false), 4000);
+      return;
+    }
+    setEndConfirm(false);
+    try {
+      await withInflight(() => api(`/sessions/${session.id}/end`, { method: 'POST' }));
+      // Statistik bleibt auf der gerade beendeten Session stehen
+      statScopeRef.current = session.id;
+      setStatScope(session.id);
+      await refresh();
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
   const handleAddPerson = async () => {
     const name = newName.trim();
     if (!name) return;
-    const usedActive = players.map((p) => p.color);
-    const usedArchived = archived.map((p) => p.color);
-    const used = new Set([...usedActive, ...usedArchived]);
-    const color = COLORS.find((c) => !used.has(c)) || COLORS[players.length % COLORS.length];
+    const color = freieFarbe();
     try {
-      await withInflight(() =>
+      const p = await withInflight(() =>
         api('/players', { method: 'POST', body: { name, color } })
       );
+      if (session) {
+        await withInflight(() =>
+          api(`/sessions/${session.id}/players`, { method: 'POST', body: { player_id: p.id } })
+        );
+      }
       setNewName('');
       setShowAdd(false);
       refresh();
@@ -292,20 +418,26 @@ export default function App() {
   };
 
   // ---------- derived stats ----------
-  const stats = players.map((p) => {
-    const tab = activeTab === 'today' ? p.today : p.all_time;
-    return {
+  const sessionPlayers = players.filter((p) => p.in_session);
+  const otherPlayers = players.filter((p) => !p.in_session);
+  const scopeIsActiveSession = !!session && scope.kind === 'session' && scope.id === session.id;
+  const scopeSession =
+    scope.kind === 'session' ? sessions.find((x) => x.id === scope.id) || null : null;
+
+  const stats = players
+    .filter((p) => p.in_scope)
+    .map((p) => ({
       id: p.id,
       name: p.name,
       color: p.color,
-      in_game: p.in_game,
+      // "pausiert" ist nur für die laufende Session aussagekräftig
+      paused: scopeIsActiveSession && p.in_session && !p.in_game,
       schande_score: p.schande_score,
       is_core: p.is_core,
-      punkte: tab.punkte,
-      runden: tab.runden,
-      quote: tab.runden > 0 ? tab.punkte / tab.runden : null,
-    };
-  });
+      punkte: p.scope.punkte,
+      runden: p.scope.runden,
+      quote: p.scope.runden > 0 ? p.scope.punkte / p.scope.runden : null,
+    }));
 
   const sorted = [...stats].sort((a, b) => {
     if (a.quote === null && b.quote === null) return 0;
@@ -314,14 +446,27 @@ export default function App() {
     return a.quote - b.quote;
   });
   const ranked = sorted.filter((s) => s.quote !== null);
-  const totalRounds = activeTab === 'today'
-    ? players.reduce((m, p) => Math.max(m, p.today.runden), 0)
-    : players.reduce((m, p) => Math.max(m, p.all_time.runden), 0);
+  const totalRounds = scope.runden ?? 0;
   const leader = ranked[0] || null;
   const loser = ranked.length > 1 ? ranked[ranked.length - 1] : null;
   const hasAny = ranked.length > 0;
   const fmtQuote = (q) => (q === null ? '—' : `${(q * 100).toFixed(1)}%`);
-  const playersInGame = players.filter((p) => p.in_game).length;
+  const playersInGame = sessionPlayers.filter((p) => p.in_game).length;
+  const fmtDatum = (ts) =>
+    new Date(ts).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  const fmtUhrzeit = (ts) =>
+    new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const sessionLabel = (x) => `#${x.nr}${x.name ? ` · ${x.name}` : ''}`;
+  const scopeLabel =
+    scope.kind === 'today'
+      ? 'heute'
+      : scope.kind === 'all'
+      ? 'all time'
+      : scopeSession
+      ? `session #${scopeSession.nr}`
+      : 'session';
+  const laufendeRunden = session ? sessions.find((x) => x.id === session.id)?.runden ?? 0 : 0;
+  const selectValue = statScope === 'auto' ? (session ? session.id : 'all') : statScope;
 
   const sortedChartData = sorted
     .filter((s) => s.quote !== null)
@@ -428,7 +573,13 @@ export default function App() {
             </p>
           </div>
           <div className="flex flex-col items-end gap-2">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap justify-end">
+              <button
+                onClick={() => setSessionDialogOpen(true)}
+                className="px-4 py-2 rounded-xl font-black text-sm flex items-center gap-2 bg-rose-500 text-white border-2 border-stone-900 shadow-[0_3px_0_0_rgba(0,0,0,0.9)] hover:-translate-y-0.5 hover:shadow-[0_5px_0_0_rgba(0,0,0,0.9)] active:translate-y-0 active:shadow-[0_1px_0_0_rgba(0,0,0,0.9)] transition-all"
+              >
+                <Dices size={16} /> Neue Mäxle Session
+              </button>
               <button
                 onClick={() => setArchiveOpen(true)}
                 className="px-3 py-2 bg-stone-900 text-white rounded-xl font-bold text-xs flex items-center gap-2 hover:bg-amber-500 transition-colors shadow-[0_2px_0_0_rgba(0,0,0,0.9)] hover:shadow-[0_4px_0_0_rgba(0,0,0,0.9)] hover:-translate-y-0.5 active:translate-y-0 active:shadow-[0_1px_0_0_rgba(0,0,0,0.9)] relative"
@@ -455,15 +606,99 @@ export default function App() {
                   weekday: 'long', day: 'numeric', month: 'long',
                 })}
               </div>
-              <div>{audit.filter((a) => a.kind === 'round').length} runden gespielt</div>
+              <div>{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'} gespielt</div>
             </div>
           </div>
         </header>
 
+        {/* Laufende Session / Start */}
+        {session ? (
+          <section
+            aria-label="Laufende Session"
+            className="rise mb-4 bg-stone-900 text-white rounded-2xl p-4 md:p-5 flex flex-wrap items-center justify-between gap-4 shadow-[0_3px_0_0_rgba(0,0,0,0.25)]"
+          >
+            <div className="min-w-0 flex-1 basis-64">
+              <div className="mono text-[10px] uppercase tracking-widest text-amber-300 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> laufende session
+              </div>
+              <div className="flex items-baseline gap-3 min-w-0 mt-0.5">
+                <span className="text-3xl md:text-4xl font-black tabular-nums text-rose-400 flex-shrink-0" title="Session-ID">
+                  #{session.nr}
+                </span>
+                {nameEdit !== null ? (
+                  <input
+                    autoFocus
+                    value={nameEdit}
+                    maxLength={80}
+                    onChange={(e) => setNameEdit(e.target.value)}
+                    onBlur={saveSessionName}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key === 'Escape') setNameEdit(null);
+                    }}
+                    placeholder="Session-Name"
+                    aria-label="Session-Name"
+                    className="min-w-0 flex-1 bg-transparent border-b-2 border-amber-300 outline-none text-2xl md:text-3xl font-black text-white placeholder:text-stone-600"
+                  />
+                ) : (
+                  <button
+                    onClick={() => setNameEdit(session.name || '')}
+                    className="group min-w-0 flex items-center gap-2 text-2xl md:text-3xl font-black text-left hover:text-amber-300 transition-colors"
+                    title="Session umbenennen"
+                  >
+                    <span className="truncate">
+                      {session.name || <span className="text-stone-500 italic font-bold">ohne Namen</span>}
+                    </span>
+                    <Pencil size={14} className="flex-shrink-0 opacity-40 group-hover:opacity-100" />
+                  </button>
+                )}
+              </div>
+              <div className="mono text-[11px] text-stone-400 mt-1 tabular-nums">
+                seit {fmtUhrzeit(session.started_at)} uhr · {fmtDatum(session.started_at)} · {laufendeRunden}{' '}
+                {laufendeRunden === 1 ? 'runde' : 'runden'} · {sessionPlayers.length} spieler
+              </div>
+            </div>
+            <button
+              onClick={endSession}
+              className={`px-3 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border-2 transition-colors ${
+                endConfirm
+                  ? 'bg-rose-500 border-rose-500 text-white'
+                  : 'border-stone-600 text-stone-300 hover:border-white hover:text-white'
+              }`}
+              title="Session beenden – die Statistik bleibt erhalten"
+            >
+              <Flag size={13} /> {endConfirm ? 'Wirklich beenden?' : 'Session beenden'}
+            </button>
+          </section>
+        ) : (
+          <section className="rise mb-8 bg-white rounded-3xl border-2 border-stone-900 shadow-[0_4px_0_0_rgba(0,0,0,0.9)] px-6 py-10 md:py-14 text-center">
+            <div className="text-6xl mb-3" aria-hidden="true">🎲</div>
+            <h2 className="text-3xl md:text-4xl font-black text-stone-900 tracking-tight">
+              Keine laufende Session
+            </h2>
+            <p className="mono text-xs text-stone-500 mt-2 max-w-md mx-auto">
+              jedes spiel startet mit einer session: id bekommen, optional einen namen geben, spieler
+              auswählen, anlegen – und los.
+            </p>
+            <button
+              onClick={() => setSessionDialogOpen(true)}
+              className="mt-6 px-7 py-4 rounded-2xl font-black text-lg inline-flex items-center gap-2 bg-rose-500 text-white border-2 border-stone-900 shadow-[0_3px_0_0_rgba(0,0,0,0.9)] hover:-translate-y-0.5 hover:shadow-[0_5px_0_0_rgba(0,0,0,0.9)] active:translate-y-0 active:shadow-[0_1px_0_0_rgba(0,0,0,0.9)] transition-all"
+            >
+              <Dices size={20} /> Neue Mäxle Session
+            </button>
+          </section>
+        )}
+
         {/* Person buttons */}
+        {session && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-          {players.map((person) => {
-            const stat = stats.find((s) => s.id === person.id);
+          {sessionPlayers.map((person) => {
+            const st = person.session;
+            const stat = {
+              punkte: st.punkte,
+              runden: st.runden,
+              quote: st.runden > 0 ? st.punkte / st.runden : null,
+            };
             const schande = person.schande_score;
             const hasSchande = schande !== 0;
             const schandeColor = schande > 0 ? '#16a34a' : schande < 0 ? '#dc2626' : '#78716c';
@@ -494,7 +729,7 @@ export default function App() {
                       className={`relative inline-flex w-9 h-5 rounded-full transition-colors flex-shrink-0 border border-stone-900 ${
                         person.in_game ? 'bg-emerald-500' : 'bg-stone-300'
                       }`}
-                      title={person.in_game ? 'Im Spiel — abschalten' : 'Nicht im Spiel — anschalten'}
+                      title={person.in_game ? 'Im Spiel — pausieren' : 'Pausiert — wieder ins Spiel holen'}
                     >
                       <span
                         className={`absolute top-[1px] w-3.5 h-3.5 bg-white rounded-full shadow transition-transform ${
@@ -573,78 +808,117 @@ export default function App() {
             );
           })}
         </div>
+        )}
 
-        {/* Add person */}
+        {/* Spieler zur laufenden Session hinzufügen */}
+        {session && (
         <div className="mb-8">
           {showAdd ? (
-            <div className="rise bg-white rounded-2xl p-3 border-2 border-stone-900 flex gap-2 items-center shadow-[0_2px_0_0_rgba(0,0,0,0.9)]">
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleAddPerson();
-                  if (e.key === 'Escape') {
+            <div className="rise bg-white rounded-2xl p-3 border-2 border-stone-900 shadow-[0_2px_0_0_rgba(0,0,0,0.9)]">
+              {otherPlayers.length > 0 && (
+                <div className="mb-3">
+                  <div className="mono text-[10px] uppercase tracking-widest text-stone-500 px-1 mb-2">
+                    bekannte spieler dazuholen
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {otherPlayers.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => addToSession(p.id)}
+                        className="px-3 py-1.5 rounded-lg border-2 border-stone-200 hover:border-stone-900 font-bold text-sm text-stone-700 hover:text-stone-900 flex items-center gap-2 transition-colors"
+                      >
+                        <span
+                          className="w-3 h-3 rounded-full border-2 border-stone-900"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        {p.name}
+                        <Plus size={13} className="text-stone-400" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="flex gap-2 items-center">
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddPerson();
+                    if (e.key === 'Escape') {
+                      setShowAdd(false);
+                      setNewName('');
+                    }
+                  }}
+                  placeholder="Neuen Spieler anlegen …"
+                  autoFocus
+                  className="flex-1 min-w-0 px-3 py-2 outline-none bg-transparent text-lg font-bold text-stone-900 placeholder:text-stone-300"
+                />
+                <button
+                  onClick={handleAddPerson}
+                  className="px-4 py-2 bg-stone-900 text-white rounded-lg font-bold hover:bg-rose-500 transition-colors text-sm"
+                >
+                  Hinzufügen
+                </button>
+                <button
+                  onClick={() => {
                     setShowAdd(false);
                     setNewName('');
-                  }
-                }}
-                placeholder="Name eingeben..."
-                autoFocus
-                className="flex-1 px-3 py-2 outline-none bg-transparent text-lg font-bold text-stone-900 placeholder:text-stone-300"
-              />
-              <button
-                onClick={handleAddPerson}
-                className="px-4 py-2 bg-stone-900 text-white rounded-lg font-bold hover:bg-rose-500 transition-colors text-sm"
-              >
-                Hinzufügen
-              </button>
-              <button
-                onClick={() => {
-                  setShowAdd(false);
-                  setNewName('');
-                }}
-                className="px-3 py-2 text-stone-400 hover:text-stone-900 transition-colors"
-                aria-label="Abbrechen"
-              >
-                ✕
-              </button>
+                  }}
+                  className="px-3 py-2 text-stone-400 hover:text-stone-900 transition-colors"
+                  aria-label="Abbrechen"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           ) : (
             <button
               onClick={() => setShowAdd(true)}
               className="px-4 py-2.5 bg-white/40 hover:bg-white border-2 border-dashed border-stone-300 hover:border-stone-900 rounded-xl text-stone-500 hover:text-stone-900 font-bold text-sm transition-all flex items-center gap-2"
             >
-              <Plus size={16} /> Person hinzufügen
+              <UserPlus size={16} /> Spieler zur Session hinzufügen
             </button>
           )}
         </div>
+        )}
 
         {/* Stats card */}
         <div className="bg-white rounded-3xl p-5 md:p-8 border-2 border-stone-900 shadow-[0_4px_0_0_rgba(0,0,0,0.9)]">
           <div className="flex items-center justify-between flex-wrap gap-3 mb-6">
-            <div className="inline-flex gap-1 p-1 bg-stone-100 rounded-xl">
-              <button
-                onClick={() => setActiveTab('today')}
-                className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${
-                  activeTab === 'today'
-                    ? 'bg-stone-900 text-white shadow'
-                    : 'text-stone-500 hover:text-stone-900'
-                }`}
-              >
-                <Clock size={14} /> Heute
-              </button>
-              <button
-                onClick={() => setActiveTab('alltime')}
-                className={`px-4 py-2 rounded-lg font-bold text-sm flex items-center gap-2 transition-all ${
-                  activeTab === 'alltime'
-                    ? 'bg-stone-900 text-white shadow'
-                    : 'text-stone-500 hover:text-stone-900'
-                }`}
-              >
-                <Calendar size={14} /> All Time
-              </button>
-            </div>
+            <label className="flex flex-col gap-1 min-w-0">
+              <span className="mono text-[10px] uppercase tracking-widest text-stone-500 flex items-center gap-1.5">
+                Statistik für
+                {statsLoading && <Loader2 size={11} className="animate-spin" />}
+              </span>
+              <span className="relative inline-flex max-w-full">
+                <select
+                  value={selectValue}
+                  onChange={(e) => waehleStatScope(e.target.value)}
+                  className="appearance-none max-w-full sm:min-w-[18rem] pl-4 pr-10 py-2.5 rounded-xl border-2 border-stone-900 bg-white font-bold text-sm text-stone-900 cursor-pointer shadow-[0_2px_0_0_rgba(0,0,0,0.9)] outline-none focus-visible:ring-2 focus-visible:ring-rose-400 truncate"
+                >
+                  {sessions.length > 0 && (
+                    <optgroup label="Sessions">
+                      {sessions.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {sessionLabel(x)}
+                          {x.id === session?.id ? ' (läuft)' : ` – ${fmtDatum(x.started_at)}`} · {x.runden}{' '}
+                          {x.runden === 1 ? 'Runde' : 'Runden'}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <optgroup label="Zeitraum">
+                    <option value="today">Heute (alle Sessions)</option>
+                    <option value="all">All Time (alle Sessions)</option>
+                  </optgroup>
+                </select>
+                <ChevronDown
+                  size={16}
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-stone-900"
+                />
+              </span>
+            </label>
 
             {hasAny && (
               <button
@@ -661,7 +935,7 @@ export default function App() {
           <div className="flex flex-wrap gap-8 mb-2 pb-6 border-b border-stone-200">
             <div>
               <div className="mono text-[10px] uppercase tracking-widest text-stone-500 mb-1">
-                Runden {activeTab === 'today' ? '(heute)' : '(all time)'}
+                Runden ({scopeLabel})
               </div>
               <div className="text-4xl font-black text-stone-900 tabular-nums">
                 {totalRounds}
@@ -706,7 +980,15 @@ export default function App() {
           </div>
           <div className="mono text-[10px] text-stone-400 mb-6 italic flex items-center gap-3 flex-wrap">
             <span>// niedrigere quote = besser (punkte ÷ runden)</span>
-            <span className="text-emerald-600">● {playersInGame} im spiel</span>
+            {scopeIsActiveSession && (
+              <span className="text-emerald-600">● {playersInGame} im spiel</span>
+            )}
+            {scopeSession && scopeSession.id !== session?.id && (
+              <span>
+                session {sessionLabel(scopeSession)} · {fmtDatum(scopeSession.started_at)}
+                {scopeSession.ended_at ? ' · beendet' : ''}
+              </span>
+            )}
           </div>
 
           {/* Chart */}
@@ -757,10 +1039,16 @@ export default function App() {
             <div className="text-center py-16 text-stone-400">
               <div className="text-6xl mb-3">🎲</div>
               <div className="font-bold text-lg text-stone-600">
-                Noch keine Runden {activeTab === 'today' ? 'heute' : ''}.
+                {scope.kind === 'today'
+                  ? 'Noch keine Runden heute.'
+                  : scope.kind === 'all'
+                  ? 'Noch keine Runden gespielt.'
+                  : 'Noch keine Runden in dieser Session.'}
               </div>
               <div className="text-sm mt-1 mono">
-                schalte spieler auf „im spiel" und drück bei verlust einen knopf!
+                {session
+                  ? 'drück bei verlust auf die karte des verlierers!'
+                  : 'starte oben eine neue mäxle session!'}
               </div>
             </div>
           )}
@@ -792,7 +1080,7 @@ export default function App() {
                       </div>
                       <div className="font-bold text-stone-900 w-20 md:w-28 truncate flex items-center gap-1.5">
                         {s.name}
-                        {!s.in_game && (
+                        {s.paused && (
                           <span className="mono text-[8px] uppercase tracking-wider text-stone-400 font-bold">
                             paus
                           </span>
@@ -1147,8 +1435,15 @@ export default function App() {
                               {e.delta > 0 ? `+${e.delta}` : e.delta}
                             </span>
                           ) : (
-                            <span className="mono text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-stone-900 text-white">
-                              klick
+                            <span className="inline-flex items-center gap-1">
+                              <span className="mono text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-stone-900 text-white">
+                                klick
+                              </span>
+                              {e.session_nr != null && (
+                                <span className="mono text-[10px] text-stone-400" title="Session">
+                                  #{e.session_nr}
+                                </span>
+                              )}
                             </span>
                           )}
                         </div>
@@ -1178,6 +1473,17 @@ export default function App() {
           </div>
         );
       })()}
+
+      {/* ---- Neue Session ---- */}
+      {sessionDialogOpen && (
+        <SessionDialog
+          nextNr={nextNr}
+          laufende={session}
+          spieler={players}
+          onClose={() => setSessionDialogOpen(false)}
+          onAnlegen={createSession}
+        />
+      )}
 
       {/* ---- Password Prompt Modal ---- */}
       {passwordPrompt && (

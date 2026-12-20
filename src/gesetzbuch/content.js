@@ -242,7 +242,7 @@ export const PARAGRAPHEN = [
 
 export const FUSSZEILE = {
   team: 'maexle-team',
-  kontakt: 'Nur über Mundprogaganda erreichbar',
+  kontakt: 'Nur über Mundpropaganda erreichbar',
 };
 
 // Abbildungsverzeichnis (Titel sind redaktionelle Bildunterschriften)

@@ -24,6 +24,18 @@ Für das Gästebuch auf der Gesetzbuch-Startseite einmal `gaestebuch-schema.sql`
 (gleiche Datenbank). Moderations-Befehle (Eintrag ausblenden/löschen) stehen am Ende der Datei.
 Optional in Netlify: `GUESTBOOK_SALT` als eigenes Geheimnis für das Hashen der IP-Adressen setzen.
 
+### 1c. Sessions einrichten
+
+Das Score-Board spielt immer innerhalb einer **Mäxle Session** (fortlaufende ID `#1`, `#2`, …,
+optionaler Name, ausgewählte Spieler). Dafür einmal `sessions-schema.sql` in der Neon SQL-Console
+ausführen – **vor** dem Deploy der neuen Version, sonst meldet die App „Sessions sind noch nicht
+eingerichtet“. Das Skript ist idempotent und übernimmt alle bisherigen Runden in eine abgeschlossene
+Session „Altbestand (vor Sessions)“, damit die All-Time-Statistik erhalten bleibt.
+
+- Es läuft immer höchstens eine Session; „Neue Mäxle Session“ beendet die laufende.
+- „Im Spiel“/pausiert gilt pro Session; der Ewige-Schande-Score bleibt global.
+- In der Statistik wählt ein Dropdown eine Session, „Heute“ oder „All Time“.
+
 ### 2. Lokale Konfiguration
 
 ```bash

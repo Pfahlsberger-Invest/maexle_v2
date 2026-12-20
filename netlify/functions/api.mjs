@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
 import { pruefeEintrag } from '../../src/gesetzbuch/gaestebuch-regeln.js';
 
@@ -11,6 +11,9 @@ const DECAY_INTERVAL_MS = 5 * 60 * 1000; // 5 min
 const DECAY_AMOUNT = 10;
 const TZ = 'Europe/Berlin';
 const AUDIT_LIMIT = 500;
+const SESSION_LIST_LIMIT = 200;
+const SESSION_NAME_MAX = 80;
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 // Core players are protected: cannot be archived or hard-deleted.
 const CORE_NAMES = new Set(['luki', 'simi', 'thoma', 'mauchi']);
@@ -19,7 +22,7 @@ const isCore = (name) =>
 
 // Admin password gates destructive actions (hard delete + reset all rounds).
 // Override in Netlify env if you want to change it later.
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'LukasIstGeil';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Mundpropaganda';
 
 // Gästebuch: höchstens 3 Einträge je IP in 10 Minuten; IP nur als gesalzener Hash.
 const GUESTBOOK_LIMIT = 200;
@@ -68,46 +71,89 @@ async function applyDecayIfDue() {
 }
 
 // ---------- read full state ----------
-async function getFullState(req) {
+// scope (Statistik-Auswahl): 'session' (laufende Session, Standard), 'today', 'all' oder eine Session-UUID
+async function getFullState(req, url) {
   await applyDecayIfDue();
 
-  // Active players with today + all-time stats
+  const [active] = await sql`
+    SELECT id, nr, name, started_at
+    FROM game_sessions
+    WHERE ended_at IS NULL
+    ORDER BY started_at DESC
+    LIMIT 1`;
+  const activeId = active?.id ?? null;
+
+  const wunsch = url.searchParams.get('scope') || 'session';
+  let scopeKind;
+  let scopeId = null;
+  if (wunsch === 'all' || wunsch === 'today') scopeKind = wunsch;
+  else if (UUID_RE.test(wunsch)) {
+    scopeKind = 'session';
+    scopeId = wunsch;
+  } else if (activeId) {
+    scopeKind = 'session';
+    scopeId = activeId;
+  } else scopeKind = 'all';
+
+  // Aktive Spieler: Statistik der laufenden Session (Karten) + der gewählten Auswahl (Statistik)
   const players = await sql`
     WITH
-    at_losses AS (
-      SELECT loser_id, COUNT(*)::int AS cnt FROM rounds GROUP BY loser_id
+    scoped AS (
+      SELECT r.id, r.loser_id FROM rounds r
+      WHERE ${scopeKind} = 'all'
+         OR (${scopeKind} = 'today'
+             AND r.played_at >= date_trunc('day', now() AT TIME ZONE ${TZ}) AT TIME ZONE ${TZ})
+         OR (${scopeKind} = 'session' AND r.session_id = ${scopeId}::uuid)
     ),
-    at_parts AS (
-      SELECT player_id, COUNT(*)::int AS cnt
-      FROM round_participants GROUP BY player_id
-    ),
-    today_losses AS (
-      SELECT loser_id, COUNT(*)::int AS cnt
-      FROM rounds
-      WHERE played_at >= date_trunc('day', now() AT TIME ZONE ${TZ}) AT TIME ZONE ${TZ}
-      GROUP BY loser_id
-    ),
-    today_parts AS (
+    sc_losses AS (SELECT loser_id, COUNT(*)::int AS cnt FROM scoped GROUP BY loser_id),
+    sc_parts AS (
       SELECT rp.player_id, COUNT(*)::int AS cnt
-      FROM round_participants rp
-      JOIN rounds r ON r.id = rp.round_id
-      WHERE r.played_at >= date_trunc('day', now() AT TIME ZONE ${TZ}) AT TIME ZONE ${TZ}
+      FROM round_participants rp JOIN scoped s ON s.id = rp.round_id
+      GROUP BY rp.player_id
+    ),
+    cur AS (SELECT r.id, r.loser_id FROM rounds r WHERE r.session_id = ${activeId}::uuid),
+    cur_losses AS (SELECT loser_id, COUNT(*)::int AS cnt FROM cur GROUP BY loser_id),
+    cur_parts AS (
+      SELECT rp.player_id, COUNT(*)::int AS cnt
+      FROM round_participants rp JOIN cur c ON c.id = rp.round_id
       GROUP BY rp.player_id
     )
     SELECT
-      p.id, p.name, p.color, p.in_game, p.schande_score,
-      COALESCE(atl.cnt, 0) AS at_punkte,
-      COALESCE(atp.cnt, 0) AS at_runden,
-      COALESCE(tl.cnt, 0)  AS today_punkte,
-      COALESCE(tp.cnt, 0)  AS today_runden
+      p.id, p.name, p.color, p.schande_score,
+      COALESCE(scl.cnt, 0) AS sc_punkte,
+      COALESCE(scp.cnt, 0) AS sc_runden,
+      COALESCE(cl.cnt, 0)  AS cur_punkte,
+      COALESCE(cp.cnt, 0)  AS cur_runden,
+      (sp.player_id IS NOT NULL) AS in_session,
+      COALESCE(sp.in_game, false) AS in_game,
+      (${scopeKind} <> 'session' OR EXISTS (
+        SELECT 1 FROM session_players x
+        WHERE x.session_id = ${scopeId}::uuid AND x.player_id = p.id
+      )) AS in_scope
     FROM players p
-    LEFT JOIN at_losses    atl ON atl.loser_id  = p.id
-    LEFT JOIN at_parts     atp ON atp.player_id = p.id
-    LEFT JOIN today_losses tl  ON tl.loser_id   = p.id
-    LEFT JOIN today_parts  tp  ON tp.player_id  = p.id
+    LEFT JOIN sc_losses  scl ON scl.loser_id  = p.id
+    LEFT JOIN sc_parts   scp ON scp.player_id = p.id
+    LEFT JOIN cur_losses cl  ON cl.loser_id   = p.id
+    LEFT JOIN cur_parts  cp  ON cp.player_id  = p.id
+    LEFT JOIN session_players sp ON sp.session_id = ${activeId}::uuid AND sp.player_id = p.id
     WHERE p.archived_at IS NULL
-    ORDER BY p.created_at
+    ORDER BY sp.joined_at NULLS LAST, p.created_at
   `;
+
+  const sessions = await sql`
+    SELECT s.id, s.nr, s.name, s.started_at, s.ended_at,
+           (SELECT COUNT(*)::int FROM rounds r WHERE r.session_id = s.id)          AS runden,
+           (SELECT COUNT(*)::int FROM session_players sp WHERE sp.session_id = s.id) AS spieler
+    FROM game_sessions s
+    ORDER BY s.started_at DESC
+    LIMIT ${SESSION_LIST_LIMIT}`;
+  const [{ next_nr }] = await sql`SELECT COALESCE(MAX(nr), 0) + 1 AS next_nr FROM game_sessions`;
+  const [{ total }] = await sql`
+    SELECT COUNT(*)::int AS total FROM rounds r
+    WHERE ${scopeKind} = 'all'
+       OR (${scopeKind} = 'today'
+           AND r.played_at >= date_trunc('day', now() AT TIME ZONE ${TZ}) AT TIME ZONE ${TZ})
+       OR (${scopeKind} = 'session' AND r.session_id = ${scopeId}::uuid)`;
 
   // Archived players with their lifetime stats at archive time
   const archived = await sql`
@@ -134,9 +180,11 @@ async function getFullState(req) {
            p.color         AS player_color,
            NULL::int       AS delta,
            r.played_at     AS ts,
-           r.ip_address::text AS ip
+           r.ip_address::text AS ip,
+           gs.nr           AS session_nr
     FROM rounds r
     JOIN players p ON p.id = r.loser_id
+    LEFT JOIN game_sessions gs ON gs.id = r.session_id
     UNION ALL
     SELECT 'schande'::text AS kind,
            sa.id           AS id,
@@ -145,7 +193,8 @@ async function getFullState(req) {
            p.color,
            sa.delta,
            sa.applied_at AS ts,
-           sa.ip_address::text AS ip
+           sa.ip_address::text AS ip,
+           NULL::int     AS session_nr
     FROM schande_adjustments sa
     JOIN players p ON p.id = sa.player_id
     ORDER BY ts DESC
@@ -153,15 +202,21 @@ async function getFullState(req) {
   `;
 
   return {
+    session: active || null,
+    scope: { kind: scopeKind, id: scopeId, runden: total },
+    sessions,
+    next_nr,
     players: players.map((p) => ({
       id: p.id,
       name: p.name,
       color: p.color,
-      in_game: p.in_game,
       schande_score: p.schande_score,
       is_core: isCore(p.name),
-      today: { punkte: p.today_punkte, runden: p.today_runden },
-      all_time: { punkte: p.at_punkte, runden: p.at_runden },
+      in_session: p.in_session,
+      in_game: p.in_game,
+      in_scope: p.in_scope,
+      session: { punkte: p.cur_punkte, runden: p.cur_runden },
+      scope: { punkte: p.sc_punkte, runden: p.sc_runden },
     })),
     archived: archived.map((p) => ({
       id: p.id,
@@ -187,7 +242,7 @@ export default async (req) => {
   try {
     // GET /state
     if (method === 'GET' && path === '/state') {
-      return json(await getFullState(req));
+      return json(await getFullState(req, url));
     }
 
     // GET /guestbook — sichtbare Gästebuch-Einträge, neueste zuerst
@@ -357,36 +412,110 @@ export default async (req) => {
       return json({ ok: true });
     }
 
-    // POST /rounds  { loser_id, participants: [uuid] }
+    // POST /rounds  { loser_id, session_id }
+    // Teilnehmer = alle Spieler der Session, die gerade "im Spiel" sind.
     if (method === 'POST' && path === '/rounds') {
-      const { loser_id, participants } = await req.json().catch(() => ({}));
-      if (
-        !loser_id ||
-        !Array.isArray(participants) ||
-        participants.length === 0
-      ) {
-        return err('loser_id und participants erforderlich');
+      const { loser_id, session_id } = await req.json().catch(() => ({}));
+      if (!UUID_RE.test(String(loser_id || '')) || !UUID_RE.test(String(session_id || ''))) {
+        return err('loser_id und session_id erforderlich');
+      }
+      const [sess] = await sql`
+        SELECT id FROM game_sessions WHERE id = ${session_id} AND ended_at IS NULL`;
+      if (!sess) return err('Diese Session ist beendet – bitte die laufende Session neu laden.', 409);
+
+      const teilnehmer = await sql`
+        SELECT sp.player_id FROM session_players sp
+        JOIN players p ON p.id = sp.player_id AND p.archived_at IS NULL
+        WHERE sp.session_id = ${session_id} AND sp.in_game`;
+      const ids = teilnehmer.map((t) => t.player_id);
+      if (!ids.includes(loser_id)) return err('Spieler ist in dieser Session nicht im Spiel', 400);
+
+      const roundId = randomUUID();
+      await sql.transaction([
+        ip
+          ? sql`INSERT INTO rounds (id, loser_id, session_id, ip_address)
+                VALUES (${roundId}, ${loser_id}, ${session_id}, ${ip}::inet)`
+          : sql`INSERT INTO rounds (id, loser_id, session_id)
+                VALUES (${roundId}, ${loser_id}, ${session_id})`,
+        sql`INSERT INTO round_participants (round_id, player_id)
+            SELECT ${roundId}::uuid, x::uuid
+            FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) AS x`,
+      ]);
+      const [round] = await sql`SELECT id, played_at FROM rounds WHERE id = ${roundId}`;
+      return json({ id: round.id, played_at: round.played_at }, 201);
+    }
+
+    // POST /sessions  { name?, player_ids: [uuid] } — neue Session; eine laufende wird beendet
+    if (method === 'POST' && path === '/sessions') {
+      const body = await req.json().catch(() => ({}));
+      const name = String(body.name ?? '').replace(/\s+/g, ' ').trim().slice(0, SESSION_NAME_MAX) || null;
+      const ids = [...new Set(Array.isArray(body.player_ids) ? body.player_ids : [])].filter((x) =>
+        UUID_RE.test(String(x))
+      );
+      if (ids.length < 2) return err('Bitte mindestens zwei Spieler auswählen');
+
+      const sessionId = randomUUID();
+      await sql.transaction([
+        sql`UPDATE game_sessions SET ended_at = now() WHERE ended_at IS NULL`,
+        sql`INSERT INTO game_sessions (id, nr, name)
+            SELECT ${sessionId}::uuid, COALESCE(MAX(nr), 0) + 1, ${name} FROM game_sessions`,
+        sql`INSERT INTO session_players (session_id, player_id)
+            SELECT ${sessionId}::uuid, p.id FROM players p
+            WHERE p.archived_at IS NULL
+              AND p.id IN (SELECT x::uuid FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) AS x)`,
+      ]);
+      const [sess] = await sql`
+        SELECT id, nr, name, started_at FROM game_sessions WHERE id = ${sessionId}`;
+      return json(sess, 201);
+    }
+
+    // /sessions/:id …
+    const sessionMatch = path.match(/^\/sessions\/([0-9a-fA-F-]{36})(\/end|\/players(?:\/([0-9a-fA-F-]{36}))?)?$/);
+    if (sessionMatch) {
+      const [, sid, sub, pid] = sessionMatch;
+      const [sess] = await sql`SELECT id, ended_at FROM game_sessions WHERE id = ${sid}`;
+      if (!sess) return err('Session nicht gefunden', 404);
+
+      // PATCH /sessions/:id  { name } — umbenennen
+      if (!sub && method === 'PATCH') {
+        const body = await req.json().catch(() => ({}));
+        const name = String(body.name ?? '').replace(/\s+/g, ' ').trim().slice(0, SESSION_NAME_MAX) || null;
+        await sql`UPDATE game_sessions SET name = ${name} WHERE id = ${sid}`;
+        return json({ ok: true });
       }
 
-      const [round] = ip
-        ? await sql`
-            INSERT INTO rounds (loser_id, ip_address)
-            VALUES (${loser_id}, ${ip}::inet)
-            RETURNING id, played_at`
-        : await sql`
-            INSERT INTO rounds (loser_id)
-            VALUES (${loser_id})
-            RETURNING id, played_at`;
+      // POST /sessions/:id/end — Session beenden
+      if (sub === '/end' && method === 'POST') {
+        await sql`UPDATE game_sessions SET ended_at = now() WHERE id = ${sid} AND ended_at IS NULL`;
+        return json({ ok: true });
+      }
 
-      await sql`
-        INSERT INTO round_participants (round_id, player_id)
-        SELECT ${round.id}::uuid, x::uuid
-        FROM jsonb_array_elements_text(
-          ${JSON.stringify(participants)}::jsonb
-        ) AS x
-      `;
+      if (sess.ended_at) return err('Diese Session ist bereits beendet', 409);
 
-      return json({ id: round.id, played_at: round.played_at }, 201);
+      // POST /sessions/:id/players  { player_id } — Spieler zur laufenden Session hinzufügen
+      if (sub === '/players' && !pid && method === 'POST') {
+        const { player_id } = await req.json().catch(() => ({}));
+        if (!UUID_RE.test(String(player_id || ''))) return err('player_id erforderlich');
+        const rows = await sql`
+          INSERT INTO session_players (session_id, player_id)
+          SELECT ${sid}::uuid, p.id FROM players p WHERE p.id = ${player_id} AND p.archived_at IS NULL
+          ON CONFLICT (session_id, player_id) DO UPDATE SET in_game = true
+          RETURNING player_id`;
+        if (rows.length === 0) return err('Spieler nicht gefunden', 404);
+        return json({ ok: true }, 201);
+      }
+
+      // PATCH /sessions/:id/players/:pid  { in_game } — Spieler pausieren / zurückholen
+      if (pid && method === 'PATCH') {
+        const body = await req.json().catch(() => ({}));
+        if (typeof body.in_game !== 'boolean') return err('in_game (boolean) erforderlich');
+        const rows = await sql`
+          UPDATE session_players SET in_game = ${body.in_game}
+          WHERE session_id = ${sid} AND player_id = ${pid}
+          RETURNING player_id`;
+        if (rows.length === 0) return err('Spieler ist nicht in dieser Session', 404);
+        return json({ ok: true });
+      }
     }
 
     // DELETE /rounds — wipe all rounds (password protected)
@@ -441,6 +570,10 @@ export default async (req) => {
     // Tabelle fehlt noch → gaestebuch-schema.sql in Neon ausführen
     if (e?.code === '42P01' && path.startsWith('/guestbook')) {
       return err('Das Gästebuch ist noch nicht eingerichtet.', 503);
+    }
+    // Sessions-Tabellen/-Spalte fehlen → sessions-schema.sql in Neon ausführen
+    if (e?.code === '42P01' || e?.code === '42703') {
+      return err('Sessions sind noch nicht eingerichtet: bitte sessions-schema.sql in Neon ausführen.', 503);
     }
     return err(e.message || 'Internal server error', 500);
   }
