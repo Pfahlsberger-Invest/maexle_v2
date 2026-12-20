@@ -17,7 +17,15 @@ if (!process.env.SITE_URL && !process.env.URL) {
 const HEUTE = new Date().toISOString().slice(0, 10);
 
 const ssr = await import(pathToFileURL(path.join(ssrDir, 'entry-server.js')).href);
-const { PARAGRAPHEN, PRAEAMBEL, ABBILDUNGEN, GESETZ_TITEL, TITELBLATT, FUSSZEILE } = ssr;
+const { PRAEAMBEL, GESETZ_TITEL, TITELBLATT, FUSSZEILE, gendern } = ssr;
+// Für Crawler und llms.txt gilt die Standardansprache (Mitspieler).
+const m = (t) => gendern(t, 'm');
+const PARAGRAPHEN = ssr.PARAGRAPHEN.map((p) => ({
+  ...p,
+  kurz: m(p.kurz),
+  absaetze: p.absaetze.map((a) => ({ ...a, text: m(a.text), punkte: a.punkte?.map((pt) => ({ ...pt, text: m(pt.text) })) })),
+}));
+const ABBILDUNGEN = ssr.ABBILDUNGEN.map((a) => ({ ...a, beschreibung: m(a.beschreibung) }));
 
 const NAME = 'Mäxle-Eskalations-Gesetzbuch (MEG)';
 const BESCHREIBUNG =

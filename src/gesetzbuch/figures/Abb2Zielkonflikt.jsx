@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { useGenus } from '../ui.jsx';
+import { gendern } from '../content.js';
 
 // Nachbau der Grafik "Zielkonflikt". Der Regler verschiebt die Spielsituation
 // zwischen den beiden Zielen; das gefährdete Ziel und seine Strategie werden hervorgehoben.
 const ZIELE = {
   links: {
-    zeilen: ['Mitspieler', 'betrunkener', 'machen als man', 'selbst ist'],
+    zeilen: ['{Mitspieler|Mitspielerinnen}', 'betrunkener', 'machen als man', 'selbst ist'],
     strategie: ['Taktisches Spiel', 'mit richtigem Verhältnis aus', 'Lüge und Wahrheit'],
   },
   rechts: {
@@ -14,7 +16,8 @@ const ZIELE = {
 };
 
 function Ziel({ seite, x, aktiv, gedimmt, onSelect }) {
-  const z = ZIELE[seite];
+  const genus = useGenus();
+  const z = { ...ZIELE[seite], zeilen: ZIELE[seite].zeilen.map((t) => gendern(t, genus)) };
   const cx = x + 185;
   return (
     <g
@@ -53,6 +56,7 @@ function Ziel({ seite, x, aktiv, gedimmt, onSelect }) {
 }
 
 export default function Abb2Zielkonflikt() {
+  const genus = useGenus();
   const [lage, setLage] = useState(0); // -100 (selbst zu betrunken) … +100 (selbst zu nüchtern)
   const gefaehrdet = lage <= -25 ? 'links' : lage >= 25 ? 'rechts' : null;
   const markerX = 450 + (lage / 100) * 80;
@@ -110,14 +114,14 @@ export default function Abb2Zielkonflikt() {
           className="range"
         />
         <div className="range-scale">
-          <span>Selbst betrunkener als die Mitspieler</span>
+          <span>Selbst betrunkener als die {genus === 'w' ? 'Mitspielerinnen' : 'Mitspieler'}</span>
           <span>ausgewogen</span>
           <span>Selbst zu nüchtern</span>
         </div>
         <div className={`fig-readout ${gefaehrdet ? 'is-alert' : ''}`} aria-live="polite">
           {gefaehrdet ? (
             <>
-              <strong>Gefährdetes Ziel:</strong> {ZIELE[gefaehrdet].zeilen.join(' ')}.{' '}
+              <strong>Gefährdetes Ziel:</strong> {gendern(ZIELE[gefaehrdet].zeilen.join(' '), genus)}.{' '}
               <strong>Strategie:</strong> {ZIELE[gefaehrdet].strategie.join(' ')}.
             </>
           ) : (

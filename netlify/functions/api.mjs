@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
+import { pruefeEintrag } from '../../src/gesetzbuch/gaestebuch-regeln.js';
 
 // Mount under /api/*
 export const config = { path: '/api/*' };
@@ -18,6 +20,12 @@ const isCore = (name) =>
 // Admin password gates destructive actions (hard delete + reset all rounds).
 // Override in Netlify env if you want to change it later.
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'LukasIstGeil';
+
+// Gästebuch: höchstens 3 Einträge je IP in 10 Minuten; IP nur als gesalzener Hash.
+const GUESTBOOK_LIMIT = 200;
+const GUESTBOOK_WINDOW_MIN = 10;
+const GUESTBOOK_MAX_PER_WINDOW = 3;
+const GUESTBOOK_SALT = process.env.GUESTBOOK_SALT || 'meg-gaestebuch';
 
 // ---------- helpers ----------
 const json = (data, status = 200) =>
@@ -180,6 +188,54 @@ export default async (req) => {
     // GET /state
     if (method === 'GET' && path === '/state') {
       return json(await getFullState(req));
+    }
+
+    // GET /guestbook — sichtbare Gästebuch-Einträge, neueste zuerst
+    if (method === 'GET' && path === '/guestbook') {
+      const rows = await sql`
+        SELECT id, name, message, level, created_at
+        FROM guestbook_entries
+        WHERE hidden_at IS NULL
+        ORDER BY created_at DESC
+        LIMIT ${GUESTBOOK_LIMIT}`;
+      // Statistik über alle sichtbaren Einträge (nicht nur die geladenen)
+      const stats = await sql`
+        SELECT level, COUNT(*)::int AS cnt
+        FROM guestbook_entries
+        WHERE hidden_at IS NULL AND level IS NOT NULL
+        GROUP BY level`;
+      const verteilung = [0, 0, 0, 0, 0];
+      for (const r of stats) verteilung[r.level - 1] = r.cnt;
+      return json({ entries: rows, verteilung });
+    }
+
+    // POST /guestbook  { name, message, website }  (website = Honeypot, bleibt leer)
+    if (method === 'POST' && path === '/guestbook') {
+      const body = await req.json().catch(() => null);
+      if (!body || typeof body !== 'object') return err('Ungültige Anfrage');
+      if (body.website) return err('Eintrag abgelehnt');
+
+      const eintrag = pruefeEintrag(body);
+      if (!eintrag.ok) return json({ error: 'Eingaben prüfen', fehler: eintrag.fehler }, 400);
+
+      const ipHash = ip
+        ? createHash('sha256').update(`${GUESTBOOK_SALT}:${ip}`).digest('hex')
+        : null;
+      if (ipHash) {
+        const [{ cnt }] = await sql`
+          SELECT COUNT(*)::int AS cnt FROM guestbook_entries
+          WHERE ip_hash = ${ipHash}
+            AND created_at > now() - make_interval(mins => ${GUESTBOOK_WINDOW_MIN})`;
+        if (cnt >= GUESTBOOK_MAX_PER_WINDOW) {
+          return err('Zu viele Einträge in kurzer Zeit – bitte versuch es in ein paar Minuten noch einmal.', 429);
+        }
+      }
+
+      const [row] = await sql`
+        INSERT INTO guestbook_entries (name, message, level, ip_hash)
+        VALUES (${eintrag.name}, ${eintrag.message}, ${eintrag.level}, ${ipHash})
+        RETURNING id, name, message, level, created_at`;
+      return json(row, 201);
     }
 
     // POST /players  { name, color }
@@ -382,6 +438,10 @@ export default async (req) => {
     return err('Not found', 404);
   } catch (e) {
     console.error('API error:', e?.message || e);
+    // Tabelle fehlt noch → gaestebuch-schema.sql in Neon ausführen
+    if (e?.code === '42P01' && path.startsWith('/guestbook')) {
+      return err('Das Gästebuch ist noch nicht eingerichtet.', 503);
+    }
     return err(e.message || 'Internal server error', 500);
   }
 };

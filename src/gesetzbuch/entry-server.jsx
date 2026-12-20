@@ -3,7 +3,7 @@
 import { renderToString } from 'react-dom/server';
 import GesetzbuchApp from './GesetzbuchApp.jsx';
 
-export { PARAGRAPHEN, PRAEAMBEL, ABBILDUNGEN, GESETZ_TITEL, TITELBLATT, FUSSZEILE } from './content.js';
+export { PARAGRAPHEN, PRAEAMBEL, ABBILDUNGEN, GESETZ_TITEL, TITELBLATT, FUSSZEILE, gendern } from './content.js';
 
 export function render() {
   return renderToString(<GesetzbuchApp />);

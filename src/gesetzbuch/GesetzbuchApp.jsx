@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ABBILDUNGEN, FUSSZEILE, GESETZ_TITEL, PARAGRAPHEN, PRAEAMBEL, TITELBLATT } from './content.js';
-import { GesetzText, IconArrowUpRight, IconLink, IconPrint } from './ui.jsx';
+import { ABBILDUNGEN, FUSSZEILE, GESETZ_TITEL, PARAGRAPHEN, PRAEAMBEL, TITELBLATT, gendern } from './content.js';
+import { GenusContext, useGenus, GesetzText, IconArrowUpRight, IconLink, IconPrint } from './ui.jsx';
 import Siegel from './Siegel.jsx';
+import { GaestebuchBanner, GaestebuchDialog, IconFeder, useGaestebuch } from './Gaestebuch.jsx';
 import Abb1Wahrscheinlichkeiten from './figures/Abb1Wahrscheinlichkeiten.jsx';
 import Abb2Zielkonflikt from './figures/Abb2Zielkonflikt.jsx';
 import Abb3Risiko from './figures/Abb3Risiko.jsx';
@@ -52,6 +53,9 @@ function Kopfzeile({ aktiv }) {
           <a href="#praeambel" className={aktiv === 'praeambel' ? 'is-active' : ''}>
             Präambel
           </a>
+          <a href="#gaestebuch" className={aktiv === 'gaestebuch' ? 'is-active' : ''}>
+            Gästebuch
+          </a>
           <a href="#gesetz" className={aktiv?.startsWith('p') && aktiv !== 'praeambel' ? 'is-active' : ''}>
             Gesetzestext
           </a>
@@ -65,7 +69,7 @@ function Kopfzeile({ aktiv }) {
   );
 }
 
-function Titelblatt() {
+function Titelblatt({ onGaestebuch }) {
   return (
     <section className="titelblatt" id="top">
       <div className="titelblatt-inner">
@@ -89,6 +93,9 @@ function Titelblatt() {
             <a href="#gesetz" className="btn btn-paper">
               Zum Gesetzestext
             </a>
+            <button type="button" className="btn btn-outline-light" onClick={onGaestebuch}>
+              <IconFeder /> Gästebuch eintragen
+            </button>
             <OpenAppButton className="btn-outline-light" />
           </div>
         </div>
@@ -109,6 +116,12 @@ function Inhaltsverzeichnis({ aktiv }) {
           <a href="#praeambel" className={aktiv === 'praeambel' ? 'is-active' : ''}>
             <span className="toc-num" />
             <span>Präambel</span>
+          </a>
+        </li>
+        <li>
+          <a href="#gaestebuch" className={aktiv === 'gaestebuch' ? 'is-active' : ''}>
+            <span className="toc-num" />
+            <span>Gästebuch</span>
           </a>
         </li>
         {PARAGRAPHEN.map((p) => (
@@ -253,6 +266,7 @@ function Paragraph({ p }) {
 }
 
 function Abbildung({ nr }) {
+  const genus = useGenus();
   const meta = ABBILDUNGEN.find((a) => a.nr === nr);
   const Komponente = FIGUR_KOMPONENTE[nr];
   return (
@@ -261,7 +275,7 @@ function Abbildung({ nr }) {
         <span className="abbildung-nr">Abbildung {nr}</span>
         <h4 className="abbildung-titel">{meta.titel}</h4>
         <span className="abbildung-bezug">{meta.bezug}</span>
-        <p className="abbildung-beschreibung">{meta.beschreibung}</p>
+        <p className="abbildung-beschreibung">{gendern(meta.beschreibung, genus)}</p>
       </figcaption>
       <div className="abbildung-body">
         <Komponente />
@@ -319,8 +333,58 @@ function useScrollSpy() {
   return aktiv;
 }
 
+const GENUS_KEY = 'meg-ansprache';
+
+function GenusSchalter({ genus, setGenus }) {
+  const optionen = [
+    ['m', 'Mitspieler'],
+    ['w', 'Mitspielerin'],
+  ];
+  return (
+    <div className="genus-schalter" role="radiogroup" aria-label="Ansprache im Gesetzestext">
+      <span className="genus-label">Ansprache</span>
+      <div className={`genus-pill ${genus === 'w' ? 'is-w' : ''}`}>
+        <span className="genus-indikator" aria-hidden="true" />
+        {optionen.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="radio"
+            aria-checked={genus === key}
+            className={`genus-btn ${genus === key ? 'is-active' : ''}`}
+            onClick={() => setGenus(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function GesetzbuchApp() {
   const aktiv = useScrollSpy();
+  const [genus, setGenusState] = useState('m');
+  const gaestebuch = useGaestebuch();
+  const [gbOffen, setGbOffen] = useState(false);
+  const [gbNeu, setGbNeu] = useState(null);
+  const gbErfolg = (eintrag) => {
+    gaestebuch.hinzufuegen(eintrag);
+    setGbNeu(eintrag.id);
+    setGbOffen(false);
+    requestAnimationFrame(() => document.getElementById('gaestebuch')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  };
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(GENUS_KEY) === 'w') setGenusState('w');
+    } catch {}
+  }, []);
+  const setGenus = (g) => {
+    setGenusState(g);
+    try {
+      localStorage.setItem(GENUS_KEY, g);
+    } catch {}
+  };
   const inhalt = useMemo(
     () =>
       PARAGRAPHEN.map((p) => (
@@ -335,9 +399,10 @@ export default function GesetzbuchApp() {
   );
 
   return (
+    <GenusContext.Provider value={genus}>
     <div className="meg">
       <Kopfzeile aktiv={aktiv} />
-      <Titelblatt />
+      <Titelblatt onGaestebuch={() => setGbOffen(true)} />
       <div className="layout">
         <aside className="layout-aside">
           <Inhaltsverzeichnis aktiv={aktiv} />
@@ -353,10 +418,19 @@ export default function GesetzbuchApp() {
             <Inhaltsverzeichnis aktiv={aktiv} />
           </details>
           <Praeambel />
+          <GaestebuchBanner
+            eintraege={gaestebuch.eintraege}
+            verteilung={gaestebuch.verteilung}
+            status={gaestebuch.status}
+            fokusId={gbNeu}
+            danke={!!gbNeu}
+            onSchreiben={() => setGbOffen(true)}
+          />
           <section id="gesetz" className="gesetz">
             <div className="gesetz-kopf">
               <div className="section-kicker">Gesetzestext</div>
               <h2 className="gesetz-titel">{GESETZ_TITEL}</h2>
+              <GenusSchalter genus={genus} setGenus={setGenus} />
               <button type="button" className="btn btn-ghost btn-sm print-btn" onClick={() => window.print()}>
                 <IconPrint /> Drucken
               </button>
@@ -378,6 +452,8 @@ export default function GesetzbuchApp() {
           </div>
         </div>
       </footer>
+      <GaestebuchDialog offen={gbOffen} onClose={() => setGbOffen(false)} onErfolg={gbErfolg} />
     </div>
+    </GenusContext.Provider>
   );
 }

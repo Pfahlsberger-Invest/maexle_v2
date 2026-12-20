@@ -1,5 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import { findeAbsatz } from './content.js';
+import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
+import { findeAbsatz, gendern } from './content.js';
+
+// Ansprache im Gesetzestext: 'm' = Mitspieler (er), 'w' = Mitspielerin (sie).
+export const GenusContext = createContext('m');
+export const useGenus = () => useContext(GenusContext);
 
 // ---------------------------------------------------------------------------
 // Würfel-Logik (§ 2 Abs. 1)
@@ -118,6 +122,7 @@ function kuerze(text, max = 260) {
 }
 
 function RefLink({ p, a, n, children }) {
+  const genus = useGenus();
   const ziel = findeAbsatz(p, a);
   const href = a ? (n ? `#p${p}-a${a}-n${n}` : `#p${p}-a${a}`) : `#p${p}`;
   let vorschau = null;
@@ -131,7 +136,7 @@ function RefLink({ p, a, n, children }) {
           {a ? ` Abs. ${a}` : ''}
           {punkt ? ` Nr. ${n}` : ''} · {ziel.par.titel}
         </span>
-        <span className="ref-pop-text">{kuerze(punkt ? punkt.text : abs.text)}</span>
+        <span className="ref-pop-text">{kuerze(gendern(punkt ? punkt.text : abs.text, genus))}</span>
       </>
     );
   }
@@ -163,7 +168,8 @@ function RefLink({ p, a, n, children }) {
   );
 }
 
-export function GesetzText({ text }) {
+export function GesetzText({ text: quelle }) {
+  const text = gendern(quelle, useGenus());
   const teile = [];
   let last = 0;
   let m;

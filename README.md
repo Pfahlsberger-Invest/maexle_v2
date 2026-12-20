@@ -18,6 +18,12 @@ Polling alle 30 Sekunden synchronisiert Updates zwischen mehreren Geräten.
 Falls noch nicht passiert: das beigelegte `neon-schema.sql` einmal in der Neon SQL-Console ausführen
 (oder via psql).
 
+### 1b. Gästebuch-Tabelle anlegen
+
+Für das Gästebuch auf der Gesetzbuch-Startseite einmal `gaestebuch-schema.sql` in der Neon SQL-Console ausführen
+(gleiche Datenbank). Moderations-Befehle (Eintrag ausblenden/löschen) stehen am Ende der Datei.
+Optional in Netlify: `GUESTBOOK_SALT` als eigenes Geheimnis für das Hashen der IP-Adressen setzen.
+
 ### 2. Lokale Konfiguration
 
 ```bash

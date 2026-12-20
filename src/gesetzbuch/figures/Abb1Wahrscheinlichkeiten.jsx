@@ -1,30 +1,19 @@
 import { useState } from 'react';
 import { Die, REIHENFOLGE, fmt, useWuerfelRoll, wurfArt, wurfAugen, wurfWert } from '../ui.jsx';
 
-// Werte 1:1 aus der Original-Grafik übernommen.
-const TABELLE = [
-  { wurf: 21, mit: 11, ohne: 6 },
-  { wurf: 66, mit: 11, ohne: 6 },
-  { wurf: 55, mit: 16, ohne: 8 },
-  { wurf: 44, mit: 21, ohne: 11 },
-  { wurf: 33, mit: 26, ohne: 14 },
-  { wurf: 22, mit: 31, ohne: 17 },
-  { wurf: 11, mit: 35, ohne: 19 },
-  { wurf: 65, mit: 40, ohne: 22 },
-  { wurf: 64, mit: 48, ohne: 28 },
-  { wurf: 63, mit: 56, ohne: 33 },
-  { wurf: 62, mit: 63, ohne: 39 },
-  { wurf: 61, mit: 69, ohne: 44 },
-  { wurf: 54, mit: 75, ohne: 50 },
-  { wurf: 53, mit: 80, ohne: 56 },
-  { wurf: 52, mit: 85, ohne: 61 },
-  { wurf: 51, mit: 88, ohne: 67 },
-  { wurf: 43, mit: 92, ohne: 72 },
-  { wurf: 42, mit: 95, ohne: 78 }, // Original-Grafik: 83 (Fehler, korrekt 28/36 ≈ 78 %)
-  { wurf: 41, mit: 97, ohne: 83 },
-  { wurf: 32, mit: 99, ohne: 89 },
-  { wurf: 31, mit: 99.9, ohne: 94 },
-];
+// Wahrscheinlichkeit, eine Ansage echt zu überbieten (gleich hoch zählt nicht).
+// Kombinationen je Wurf: Pasch 1 von 36, alle anderen 2 von 36. „Mit 2. Chance“ = 1 − (1 − p)².
+// Ein Mäxle (21) kann nicht überboten werden.
+const KOMBIS = (w) => (w % 11 === 0 ? 1 : 2);
+const runde = (x) => {
+  const r = Math.round(x);
+  return (r === 100 && x < 100) || (r === 0 && x > 0) ? Math.round(x * 10) / 10 : r;
+};
+const TABELLE = REIHENFOLGE.map((wurf, i) => {
+  const hoeher = REIHENFOLGE.slice(i + 1).reduce((n, w) => n + KOMBIS(w), 0);
+  const p = hoeher / 36;
+  return { wurf, mit: runde((1 - (1 - p) ** 2) * 100), ohne: runde(p * 100), unschlagbar: hoeher === 0 };
+}).reverse();
 
 function Meter({ label, value, tone }) {
   return (
@@ -74,7 +63,12 @@ export default function Abb1Wahrscheinlichkeiten() {
           </div>
         </div>
 
-        {zeile && (
+        {zeile?.unschlagbar && (
+          <div className="abb1-verloren" role="status">
+            <strong>Du verlierst.</strong> Ein Mäxle kann nicht überboten werden.
+          </div>
+        )}
+        {zeile && !zeile.unschlagbar && (
           <div className="abb1-meters">
             <Meter label="Überbieten mit 2. Chance" value={zeile.mit} tone="fill-navy" />
             <Meter label="Überbieten ohne 2. Chance" value={zeile.ohne} tone="fill-gold" />
@@ -138,6 +132,12 @@ export default function Abb1Wahrscheinlichkeiten() {
                       <span className="wurf-num">{z.wurf}</span>
                     </span>
                   </td>
+                  {z.unschlagbar ? (
+                    <td colSpan={2} className="verloren-cell">
+                      Du verlierst
+                    </td>
+                  ) : (
+                    <>
                   <td>
                     <span className="bar-cell">
                       <span className="bar-track">
@@ -154,6 +154,8 @@ export default function Abb1Wahrscheinlichkeiten() {
                       <span className="bar-num">{fmt(z.ohne)}</span>
                     </span>
                   </td>
+                    </>
+                  )}
                 </tr>
               );
             })}

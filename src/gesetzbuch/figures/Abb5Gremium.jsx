@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PARAGRAPHEN } from '../content.js';
-import { IconPlay, IconReset } from '../ui.jsx';
+import { GesetzText, IconPlay, IconReset } from '../ui.jsx';
 
 // Nachbau der Grafik "Mäxle-Gremium / Eskalationsumfeld" (§ 4).
 const INK = 'var(--ink-strong)';
@@ -431,7 +431,7 @@ export default function Abb5Gremium() {
                 <a href={`#p4-a${n}`} className="ref-link">
                   § 4 Abs. {n}
                 </a>{' '}
-                {a.text}
+                <GesetzText text={a.text} />
               </p>
             );
           })}
